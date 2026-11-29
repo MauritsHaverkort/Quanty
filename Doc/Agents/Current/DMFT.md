@@ -190,8 +190,11 @@ for `Nat` and `DoubleTri` is `sqrt(DBL_MIN)`, a step. `NTriMax`, `NTriMaxVal` an
   on `BathExt`; scripts need not build that rotation by hand from `b0`;
 - when `Nval`/`Ncon` cut a chain, a table of the discarded tails, `GvalBath` and
   `GconBath` (type `t`, `A0` set to zero), with `GvalBathIndex`/`GconBathIndex`, the
-  fermion indices of the last kept sites they couple to. These are the hybridisation
-  functions handed to `CreateSpectra`.
+  fermion indices of the last kept sites they couple to, `FermionShift` included. For a
+  `Nat` they hold in the frame rotated by `T`: with `Nval = 1` the valence tail couples
+  to the `Impurity` orbitals, with `Ncon = 1` the conduction tail to `BathExt`. For a
+  `DoubleTri` with `Nval = 0` or `Ncon = 0` the tail couples to the impurity. These are
+  the hybridisation functions handed to `CreateSpectra`.
 
 `Nval = 0` or `Ncon = 0` is refused for `Nat`: the first site of each chain is part of
 the impurity. `Nval`/`Ncon` also apply to a `DoubleTri`, where an empty branch is
