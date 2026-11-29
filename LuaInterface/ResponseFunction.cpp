@@ -3822,7 +3822,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               {
                 for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize);i++)
                 {
-                  lua_pushnumber(L, i);
+                  lua_pushnumber(L, Options.FermionShift+i);
                   lua_rawseti(L, -2, i+1);
                 }
               }
@@ -3830,7 +3830,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               {
                 for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize);i++)
                 {
-                  lua_pushnumber(L, i+(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize)*(Options.Nv));
+                  lua_pushnumber(L, Options.FermionShift+i+(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize)*(Options.Nv));
                   lua_rawseti(L, -2, i+1);
                 }
               }
@@ -3865,7 +3865,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               {
                 for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);i++)
                 {
-                  lua_pushnumber(L, i+((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);
+                  lua_pushnumber(L, Options.FermionShift+i+((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);
                   lua_rawseti(L, -2, i+1);
                 }
               }
@@ -3875,7 +3875,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
                 {
                   for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);i++)
                   {
-                    lua_pushnumber(L, i+(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize)*(Options.Nc));
+                    lua_pushnumber(L, Options.FermionShift+i+(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize)*(Options.Nc));
                     lua_rawseti(L, -2, i+1);
                   }
                 }
@@ -3883,7 +3883,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
                 {
                   for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);i++)
                   {
-                    lua_pushnumber(L, i+(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize)*(Max(1,Min(Options.Nv,MNv))-1+(Options.Nc)));
+                    lua_pushnumber(L, Options.FermionShift+i+(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize)*(Max(1,Min(Options.Nv,MNv))-1+(Options.Nc)));
                     lua_rawseti(L, -2, i+1);
                   }
                 }
@@ -3922,7 +3922,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               {
                 for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize);i++)
                 {
-                  lua_pushnumber(L, i);
+                  lua_pushnumber(L, Options.FermionShift+i);
                   lua_rawseti(L, -2, i+1);
                 }
               }
@@ -3930,7 +3930,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               {
                 for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize);i++)
                 {
-                  lua_pushnumber(L, i+(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize)*(Options.Nv));
+                  lua_pushnumber(L, Options.FermionShift+i+(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize)*(Options.Nv));
                   lua_rawseti(L, -2, i+1);
                 }
               }
@@ -3965,7 +3965,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               {
                 for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);i++)
                 {
-                  lua_pushnumber(L, i+((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);
+                  lua_pushnumber(L, Options.FermionShift+i+((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);
                   lua_rawseti(L, -2, i+1);
                 }
               }
@@ -3975,7 +3975,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
                 {
                   for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);i++)
                   {
-                    lua_pushnumber(L, i+(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize)*(Options.Nc));
+                    lua_pushnumber(L, Options.FermionShift+i+(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize)*(Options.Nc));
                     lua_rawseti(L, -2, i+1);
                   }
                 }
@@ -3983,7 +3983,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
                 {
                   for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);i++)
                   {
-                    lua_pushnumber(L, i+(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize)*(Max(1,Min(Options.Nv,MNv))-1+(Options.Nc)));
+                    lua_pushnumber(L, Options.FermionShift+i+(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize)*(Max(1,Min(Options.Nv,MNv))-1+(Options.Nc)));
                     lua_rawseti(L, -2, i+1);
                   }
                 }
@@ -4025,7 +4025,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               {
                 for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize);i++)
                 {
-                  lua_pushnumber(L, i);
+                  lua_pushnumber(L, Options.FermionShift+i);
                   lua_rawseti(L, -2, i+1);
                 }
               }
@@ -4033,7 +4033,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               {
                 for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize);i++)
                 {
-                  lua_pushnumber(L, i+(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize)*(Options.Nv));
+                  lua_pushnumber(L, Options.FermionShift+i+(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize)*(Options.Nv));
                   lua_rawseti(L, -2, i+1);
                 }
               }
@@ -4068,7 +4068,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               {
                 for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);i++)
                 {
-                  lua_pushnumber(L, i+((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);
+                  lua_pushnumber(L, Options.FermionShift+i+((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);
                   lua_rawseti(L, -2, i+1);
                 }
               }
@@ -4078,7 +4078,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
                 {
                   for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);i++)
                   {
-                    lua_pushnumber(L, i+(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize)*(Options.Nc));
+                    lua_pushnumber(L, Options.FermionShift+i+(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize)*(Options.Nc));
                     lua_rawseti(L, -2, i+1);
                   }
                 }
@@ -4086,7 +4086,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
                 {
                   for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);i++)
                   {
-                    lua_pushnumber(L, i+(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize)*(Max(1,Min(Options.Nv,MNv))-1+(Options.Nc)));
+                    lua_pushnumber(L, Options.FermionShift+i+(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize)*(Max(1,Min(Options.Nv,MNv))-1+(Options.Nc)));
                     lua_rawseti(L, -2, i+1);
                   }
                 }
@@ -4123,12 +4123,12 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               lua_createtable(L,1,0);
               if(Options.Nv==1)
               {
-                lua_pushnumber(L, 0);
+                lua_pushnumber(L, Options.FermionShift);
                 lua_rawseti(L, -2, 1);
               }
               else
               {
-                lua_pushnumber(L, (Options.Nv));
+                lua_pushnumber(L, Options.FermionShift+(Options.Nv));
                 lua_rawseti(L, -2, 1);
               }
               lua_settable(L, -3);            }
@@ -4159,18 +4159,18 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               lua_createtable(L,1,0);
               if(Options.Nc==1)
               {
-                lua_pushnumber(L, 1);
+                lua_pushnumber(L, Options.FermionShift+1);
                 lua_rawseti(L, -2, 1);
               }
               else
               {
                 if(Min(Options.Nv,MNv)==1)
                 {
-                  lua_pushnumber(L, Options.Nc);
+                  lua_pushnumber(L, Options.FermionShift+Options.Nc);
                 }
                 else
                 {
-                  lua_pushnumber(L, Max(1,Min(Options.Nv,MNv))-1+(Options.Nc));
+                  lua_pushnumber(L, Options.FermionShift+Max(1,Min(Options.Nv,MNv))-1+(Options.Nc));
                 }
                 lua_rawseti(L, -2, 1);
               }
@@ -4273,7 +4273,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               lua_createtable(L,((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize,0);
               for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize);i++)
               {
-                lua_pushnumber(L, i+(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize)*(Options.Nv));
+                lua_pushnumber(L, Options.FermionShift+i+(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize)*(Options.Nv));
                 lua_rawseti(L, -2, i+1);
               }
               lua_settable(L, -3);
@@ -4307,7 +4307,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               {
                 for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);i++)
                 {
-                  lua_pushnumber(L, i);
+                  lua_pushnumber(L, Options.FermionShift+i);
                   lua_rawseti(L, -2, i+1);
                 }
               }
@@ -4315,7 +4315,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               {
                 for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);i++)
                 {
-                  lua_pushnumber(L, i+(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize)*(Min(MNv,Options.Nv)+Options.Nc));
+                  lua_pushnumber(L, Options.FermionShift+i+(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize)*(Min(MNv,Options.Nv)+Options.Nc));
                   lua_rawseti(L, -2, i+1);
                 }
               }
@@ -4351,7 +4351,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               lua_createtable(L,((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize,0);
               for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize);i++)
               {
-                lua_pushnumber(L, i+(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize)*(Options.Nv));
+                lua_pushnumber(L, Options.FermionShift+i+(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize)*(Options.Nv));
                 lua_rawseti(L, -2, i+1);
               }
               lua_settable(L, -3);
@@ -4385,7 +4385,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               {
                 for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);i++)
                 {
-                  lua_pushnumber(L, i);
+                  lua_pushnumber(L, Options.FermionShift+i);
                   lua_rawseti(L, -2, i+1);
                 }
               }
@@ -4393,7 +4393,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               {
                 for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);i++)
                 {
-                  lua_pushnumber(L, i+(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize)*(Min(MNv,Options.Nv)+Options.Nc));
+                  lua_pushnumber(L, Options.FermionShift+i+(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize)*(Min(MNv,Options.Nv)+Options.Nc));
                   lua_rawseti(L, -2, i+1);
                 }
               }
@@ -4432,7 +4432,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               lua_createtable(L,((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize,0);
               for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize);i++)
               {
-                lua_pushnumber(L, i+(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize)*(Options.Nv));
+                lua_pushnumber(L, Options.FermionShift+i+(((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize)*(Options.Nv));
                 lua_rawseti(L, -2, i+1);
               }
               lua_settable(L, -3);
@@ -4466,7 +4466,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               {
                 for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);i++)
                 {
-                  lua_pushnumber(L, i);
+                  lua_pushnumber(L, Options.FermionShift+i);
                   lua_rawseti(L, -2, i+1);
                 }
               }
@@ -4474,7 +4474,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               {
                 for(int i=0;i<(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize);i++)
                 {
-                  lua_pushnumber(L, i+(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize)*(Min(MNv,Options.Nv)+Options.Nc));
+                  lua_pushnumber(L, Options.FermionShift+i+(((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize)*(Min(MNv,Options.Nv)+Options.Nc));
                   lua_rawseti(L, -2, i+1);
                 }
               }
@@ -4508,7 +4508,7 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               lua_settable(L, -3);
               lua_pushstring(L, "GvalBathIndex");
               lua_createtable(L,((BlockTriDiagonalMatrixType*)(GvalBath->data))->BlockSize,0);
-              lua_pushnumber(L, Options.Nv);
+              lua_pushnumber(L, Options.FermionShift+Options.Nv);
               lua_rawseti(L, -2, 1);
               lua_settable(L, -3);            }
             else // push nil for G valence Bath
@@ -4538,11 +4538,11 @@ static int LuaResponseFunctionToOperator(lua_State * L)
               lua_createtable(L,((BlockTriDiagonalMatrixType*)(GconBath->data))->BlockSize,0);
               if(Options.Nc==0)
               {
-                lua_pushnumber(L, Options.Nc);
+                lua_pushnumber(L, Options.FermionShift+Options.Nc);
               }
               else
               {
-                lua_pushnumber(L, Min(Options.Nv,MNv)+Options.Nc);
+                lua_pushnumber(L, Options.FermionShift+Min(Options.Nv,MNv)+Options.Nc);
               }
               lua_rawseti(L, -2, 1);
               lua_settable(L, -3);

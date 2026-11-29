@@ -1443,8 +1443,10 @@ for i=1,2 do
 	  for iNv=1, #NVList[i] do
 		  for iNc=1, #NCList[i] do
 				for iS=1,2 do
-				  print("Start ",i, iG, iNv, iNc, iS)
-			    Opp, Bitmask, Tail = ResponseFunction.ToOperator(GList[i][iG],{{"Nv",NVList[i][iNv]},{"Nc",NCList[i][iNc]},{"AddSpin",AddSpin[iS]}})
+				-- with FermionShift the tail indices must point past the shifted orbitals as well
+				for _, fs in ipairs({0,6}) do
+				  print("Start ",i, iG, iNv, iNc, iS, fs)
+			    Opp, Bitmask, Tail = ResponseFunction.ToOperator(GList[i][iG],{{"Nv",NVList[i][iNv]},{"Nc",NCList[i][iNc]},{"AddSpin",AddSpin[iS]},{"FermionShift",fs}})
 				
 				  -- create the vacuum state
 				  psi0 = NewWavefunction(Opp.NF,0,{{Bitmask.Core,1}})
@@ -1456,7 +1458,8 @@ for i=1,2 do
 			  	end
 				  -- rotate the impurity if geometry equal NAT
 			  	if i==1 then
-          U = Matrix.Flatten({{Bitmask.T,0},{0,Matrix.Identity(Opp.NF-Bitmask.T.Ni)}})
+          U = Matrix.Flatten({{Bitmask.T,0},{0,Matrix.Identity(Opp.NF-fs-Bitmask.T.Ni)}})
+          if fs > 0 then U = Matrix.Flatten({{Matrix.Identity(fs),0},{0,U}}) end
 			    Opp = Chop(Rotate(Opp,U))
 					for iCr=1, #impIndex do
 						OppCr[iCr] = Chop(Rotate(OppCr[iCr],U))
@@ -1514,10 +1517,11 @@ for i=1,2 do
 				      print(psi0)
 				      print(Vval)
 				      print(Vcon)
-						
+
 						  error("Test failed")
 					  end
 					end
+				end
 				end
       end
 	  end
