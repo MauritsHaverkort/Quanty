@@ -494,6 +494,18 @@ type and option combinations. These functions exist to compare algorithms rather
 than for production use, and completing the matrix would be neither possible nor
 useful.
 
+### `ChangeType` from poles of low rank to `Tri` leaves ghost pairs
+
+**Status:** open, found while testing the band route; not looked into.
+
+Twelve poles of rank one with block size 3 give, through `ChangeType(P, "Tri")`, a chain
+of twelve full blocks instead of four, and the chain's poles come back as triplets
+1e-9 to 1e-10 apart with the right summed weight. Block size 2, one pole of rank two and
+three of rank one: a pole of rank one at 0.5 comes back as two poles 9e-8 apart. The
+block Lanczos does not deflate where the Krylov space closes. `G(w)` is right to
+rounding, but the chain is longer than needed and the residues of single poles within a
+ghost cluster are not determined.
+
 ### Accuracy of the response function conversions — its own file
 
 **Status:** open, and a programme rather than a defect. See

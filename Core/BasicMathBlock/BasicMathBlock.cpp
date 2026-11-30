@@ -233,6 +233,21 @@ int ConvertBlockMatrix(const ResponsefunctionType *const Min, ResponsefunctionTy
           {
             BlockTriDiagonalMatrixToBlockListOfPolesVariableGrid((BlockTriDiagonalMatrixType*)Min->data, (BlockListOfPoles*)Mout->data, Min->SuggestedGrid, Min->NSuggestedGridPoints);
           }
+          else if((Method != NULL) && (strcmp(Method, "Band") == 0))
+          {
+            /*  the poles from the band matrix of the chain, without its dense eigensystem  */
+            if(BlockTriDiagonalMatrixToBlockListOfPolesBand((BlockTriDiagonalMatrixType*)Min->data, (BlockListOfPoles*)Mout->data, MinimalPoleDistance, relativeDistance))
+            {
+              printf("BlockTriDiagonalMatrixToBlockListOfPolesBand failed in ConvertBlockMatrix\n");
+              free(Mout->data);
+              Mout->data = NULL;
+              return 1;
+            }
+          }
+          else if((Method != NULL) && (strcmp(Method, "Dense") == 0))
+          {
+            BlockTriDiagonalMatrixToBlockListOfPolesDense((BlockTriDiagonalMatrixType*)Min->data, (BlockListOfPoles*)Mout->data, MinimalPoleDistance, relativeDistance);
+          }
           else
           {
             BlockTriDiagonalMatrixToBlockListOfPoles((BlockTriDiagonalMatrixType*)Min->data, (BlockListOfPoles*)Mout->data, MinimalPoleDistance, relativeDistance);
