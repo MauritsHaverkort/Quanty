@@ -222,14 +222,20 @@ or `Tensor = false` stops with "not yet implemented". A small cluster falls belo
 - `NTriFull` (blocks of the returned chain) defaults to `NTri` times the number of
   hybridisation functions. `GridPoints` sets the grid the tail poles are binned on in
   `CalculateGforHwithSigmaAsOperator` (`Core/ResponseFunction.cpp`).
-- **A long tail: convert it to poles first.** `CreateSpectra` turns each hybridisation
-  given as a chain into poles with the dense eigensystem of the whole chain. For the
-  conduction tail of SrTiO3 Ti 3d (837 blocks of 10, dimension 8370) that took 7.6 of
-  the 8.8 minutes of the spectrum and 1.1 GB. `ChangeType(Tail, "ListOfPoles",
-  {{"Method","Band"}})` (`BlockTriDiagonalMatrixToBlockListOfPolesBand`) computes only
-  the first block row of the eigenvectors from the band form of the chain: 4 s and
-  30 MB for the same poles, and the whole spectrum in 55 s. Passing the list of poles
-  to `CreateSpectra` skips its own conversion.
+- **The poles of a chain.** `CreateSpectra` turns each hybridisation given as a chain
+  into poles, as do `ToSpectra` of a `Tri`, the DMFT routines and `ChangeType` to
+  `ListOfPoles`, all through `BlockTriDiagonalMatrixToBlockListOfPoles`. That calls the
+  band route, `BlockTriDiagonalMatrixToBlockListOfPolesBand`: the chain as a band
+  matrix, reduced to tri-diagonal form and diagonalized by rotations that are applied
+  to the first block row of the eigenvectors only, time n²(kd + BlockSize) and memory
+  n(kd + BlockSize). The dense eigensystem of the whole chain,
+  `BlockTriDiagonalMatrixToBlockListOfPolesDense`, was the default before 2026-11-30 and
+  is still there by name: `ChangeType(G, "ListOfPoles", {{"Method","Dense"}})`, or
+  `{"Method","Band"}`. For the conduction tail of SrTiO3 Ti 3d (837 blocks of 10,
+  dimension 8370) the dense route took 7.6 of the 8.8 minutes of the spectrum and
+  1.1 GB, the band route 4 s and 30 MB. The two agree to rounding, but the band route
+  merges degenerate poles more completely (that tail: 1674 poles, one per t2g and per eg
+  energy, against 2794), so lists of poles can be shorter than before.
 - **`GridPoints` is on the scale of `H`, not of the spectrum.** A bath state is binned
   at `e_tail + E_n`, `E_n` an eigenvalue of `H` in the extended space; `<psi|H|psi>`
   (or the `E0` option) is subtracted only afterwards. A grid built on the spectrum

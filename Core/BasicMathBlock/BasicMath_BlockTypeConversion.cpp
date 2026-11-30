@@ -2173,7 +2173,7 @@ uint32_t BlockTriDiagonalMatrixEigenSystemWithDeflation(const BlockTriDiagonalMa
  *  gets the one called here.  */
 uint32_t BlockTriDiagonalMatrixToBlockListOfPoles(BlockTriDiagonalMatrixType const * A, BlockListOfPoles * const G, double const MinimalPoleDistance, bool RelativeDistance)
 {
-  return BlockTriDiagonalMatrixToBlockListOfPolesDense(A, G, MinimalPoleDistance, RelativeDistance);
+  return BlockTriDiagonalMatrixToBlockListOfPolesBand(A, G, MinimalPoleDistance, RelativeDistance);
 }
 
 uint32_t BlockTriDiagonalMatrixToBlockListOfPolesDense(BlockTriDiagonalMatrixType const * A, BlockListOfPoles * const G, double const MinimalPoleDistance, bool RelativeDistance)

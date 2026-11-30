@@ -494,24 +494,6 @@ type and option combinations. These functions exist to compare algorithms rather
 than for production use, and completing the matrix would be neither possible nor
 useful.
 
-### The band route from a chain to poles is not the default yet
-
-**Status:** open, a decision for the maintainer.
-
-`BlockTriDiagonalMatrixToBlockListOfPolesBand` gives the poles of a block tri-diagonal
-matrix from its band form, computing only the first block row of the eigenvectors: time
-n²(kd + BlockSize) instead of n³, memory n(kd + BlockSize) instead of n². Lua reaches it
-only as `ChangeType(G, "ListOfPoles", {{"Method","Band"}})`, and the dense route by name
-as `{{"Method","Dense"}}` (test `ChangeTypeBand.Quanty` compares the two). Every other
-conversion of a chain to poles goes through `BlockTriDiagonalMatrixToBlockListOfPoles`,
-which still diagonalizes the dense matrix: the hybridisation functions inside `CreateSpectra`, `ToSpectra` of a
-`Tri` (10 s for a chain of 2000 blocks of 1), the DMFT routines, `ConvertBlockMatrix`
-without a method. Making the band route the default would change results at the
-rounding level, and degenerate poles merge more completely (SrTiO3 Ti 3d tail: 1674
-poles, one per t2g and per eg energy, against 2794 from the dense route, which leaves
-some degenerate eigenvalues just outside the merge window), so reference values in
-tests may move.
-
 ### `ChangeType` from poles of low rank to `Tri` leaves ghost pairs
 
 **Status:** open, found while testing the band route; not looked into.
