@@ -2165,7 +2165,18 @@ uint32_t BlockTriDiagonalMatrixEigenSystemWithDeflation(const BlockTriDiagonalMa
   return 0;
 }
 
+/*  The poles of a block tri-diagonal matrix. Two methods give the same list of poles:
+ *    BlockTriDiagonalMatrixToBlockListOfPolesDense  the dense eigensystem of the whole chain
+ *    BlockTriDiagonalMatrixToBlockListOfPolesBand   the band form of the chain and only the
+ *                                                   first block row of the eigenvectors
+ *  ChangeType selects one with {{"Method","Dense"}} or {{"Method","Band"}}; every other caller
+ *  gets the one called here.  */
 uint32_t BlockTriDiagonalMatrixToBlockListOfPoles(BlockTriDiagonalMatrixType const * A, BlockListOfPoles * const G, double const MinimalPoleDistance, bool RelativeDistance)
+{
+  return BlockTriDiagonalMatrixToBlockListOfPolesDense(A, G, MinimalPoleDistance, RelativeDistance);
+}
+
+uint32_t BlockTriDiagonalMatrixToBlockListOfPolesDense(BlockTriDiagonalMatrixType const * A, BlockListOfPoles * const G, double const MinimalPoleDistance, bool RelativeDistance)
 {
   if(A->N==0)
   {
@@ -2239,7 +2250,7 @@ uint32_t BlockTriDiagonalMatrixToBlockListOfPoles(BlockTriDiagonalMatrixType con
   return BlockListOfPolesMergeDegeneratePoles(G, MinimalPoleDistance, RelativeDistance);
 }
 
-/*  BlockTriDiagonalMatrixToBlockListOfPolesBand gives what BlockTriDiagonalMatrixToBlockListOfPoles
+/*  BlockTriDiagonalMatrixToBlockListOfPolesBand gives what BlockTriDiagonalMatrixToBlockListOfPolesDense
  *  gives, without the dense eigensystem of the chain.
  *
  *  The poles of a block tri-diagonal matrix M (dimension n = N * BlockSize, the blocks a[1..N]
@@ -2388,7 +2399,7 @@ uint32_t BlockTriDiagonalMatrixToBlockListOfPolesBand(BlockTriDiagonalMatrixType
   Complex16 *L = NULL, *R = NULL, z, phase, x;
   double *diag = NULL, *off = NULL, ae, g, r, s, c, p, f, b, tmp;
   bool split;
-  if((A->N == 0) || (bs == 0)) return BlockTriDiagonalMatrixToBlockListOfPoles(A, G, MinimalPoleDistance, RelativeDistance);
+  if((A->N == 0) || (bs == 0)) return BlockTriDiagonalMatrixToBlockListOfPolesDense(A, G, MinimalPoleDistance, RelativeDistance);
   n  = A->N * bs;
   kd = Min(2 * bs - 1, n - 1);
   w  = kd + 2;

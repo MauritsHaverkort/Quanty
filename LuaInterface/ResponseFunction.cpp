@@ -271,18 +271,20 @@ static int LuaChangeTypeResponseFunction(lua_State *L)
   }
   else if((strcmp(convert, "ListOfPoles")==0)||(strcmp(convert, "LP")==0))
   {
-    /*  Band takes the poles of a block tri-diagonal matrix from its band form, computing only the
-     *  first block row of the eigenvectors (BlockTriDiagonalMatrixToBlockListOfPolesBand), where
-     *  Default diagonalizes the dense matrix. The result is the same.  */
-    if((strcmp(Options.Method, "Default")==0)||(strcmp(Options.Method, "Band")==0))
+    /*  For a block tri-diagonal matrix, Band takes the poles from its band form, computing only
+     *  the first block row of the eigenvectors (BlockTriDiagonalMatrixToBlockListOfPolesBand), and
+     *  Dense from the eigensystem of the dense matrix (BlockTriDiagonalMatrixToBlockListOfPolesDense).
+     *  The result is the same. Default is BlockTriDiagonalMatrixToBlockListOfPoles.  */
+    bool ChainMethod = (strcmp(Options.Method, "Band")==0)||(strcmp(Options.Method, "Dense")==0);
+    if((strcmp(Options.Method, "Default")==0)||ChainMethod)
     {
       if(Options.SingularValue==ValueNotSet) Options.SingularValue=1000*DBL_EPSILON;;
       if(Options.MinimalPoleWeigth!=ValueNotSet) return luaL_error(L, "Error in ChangeType Method \" %s \" Does not suport MinimalPoleWeigth for conversion to ListOfPoles\n",Options.Method);
 
       if(Options.T!=ValueNotSet) return luaL_error(L, "Error in ChangeType Method \" %s \" Does not suport EffectivekBT for conversion to ListOfPoles\n",Options.Method);
-      if((strcmp(Options.Method, "Band")==0)&&((Min->Block!=true)||((Min->type|32)!='t')||(Min->NSuggestedGridPoints!=0)))
+      if(ChainMethod&&((Min->Block!=true)||((Min->type|32)!='t')||(Min->NSuggestedGridPoints!=0)))
       {
-        return luaL_error(L, "Error in ChangeType: Method \"Band\" converts a block tri-diagonal response function without a suggested grid to ListOfPoles\n");
+        return luaL_error(L, "Error in ChangeType: Method \"%s\" converts a block tri-diagonal response function without a suggested grid to ListOfPoles\n",Options.Method);
       }
     }
     else

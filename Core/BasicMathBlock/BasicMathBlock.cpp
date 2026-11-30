@@ -244,6 +244,10 @@ int ConvertBlockMatrix(const ResponsefunctionType *const Min, ResponsefunctionTy
               return 1;
             }
           }
+          else if((Method != NULL) && (strcmp(Method, "Dense") == 0))
+          {
+            BlockTriDiagonalMatrixToBlockListOfPolesDense((BlockTriDiagonalMatrixType*)Min->data, (BlockListOfPoles*)Mout->data, MinimalPoleDistance, relativeDistance);
+          }
           else
           {
             BlockTriDiagonalMatrixToBlockListOfPoles((BlockTriDiagonalMatrixType*)Min->data, (BlockListOfPoles*)Mout->data, MinimalPoleDistance, relativeDistance);

@@ -501,9 +501,10 @@ useful.
 `BlockTriDiagonalMatrixToBlockListOfPolesBand` gives the poles of a block tri-diagonal
 matrix from its band form, computing only the first block row of the eigenvectors: time
 n²(kd + BlockSize) instead of n³, memory n(kd + BlockSize) instead of n². Lua reaches it
-only as `ChangeType(G, "ListOfPoles", {{"Method","Band"}})` (test
-`ChangeTypeBand.Quanty`). Every other conversion of a chain to poles still diagonalizes
-the dense matrix: the hybridisation functions inside `CreateSpectra`, `ToSpectra` of a
+only as `ChangeType(G, "ListOfPoles", {{"Method","Band"}})`, and the dense route by name
+as `{{"Method","Dense"}}` (test `ChangeTypeBand.Quanty` compares the two). Every other
+conversion of a chain to poles goes through `BlockTriDiagonalMatrixToBlockListOfPoles`,
+which still diagonalizes the dense matrix: the hybridisation functions inside `CreateSpectra`, `ToSpectra` of a
 `Tri` (10 s for a chain of 2000 blocks of 1), the DMFT routines, `ConvertBlockMatrix`
 without a method. Making the band route the default would change results at the
 rounding level, and degenerate poles merge more completely (SrTiO3 Ti 3d tail: 1674

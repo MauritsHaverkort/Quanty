@@ -1,12 +1,14 @@
 print("--------------------------------------------------------")
-print("-- Responsefunction ChangeType ListOfPoles Band       --")
+print("-- Responsefunction ChangeType ListOfPoles Band/Dense --")
 print("--------------------------------------------------------")
 
 -- ChangeType(G, "ListOfPoles", {{"Method","Band"}}) takes the poles of a block tri-diagonal
 -- response function from its band form and computes only the first block row of the
--- eigenvectors (BlockTriDiagonalMatrixToBlockListOfPolesBand). The default method diagonalizes
--- the dense matrix of the chain. Both have to give the same list of poles: the same energies,
--- the same residues after the merge of degenerate poles, and so the same G(omega).
+-- eigenvectors (BlockTriDiagonalMatrixToBlockListOfPolesBand); {{"Method","Dense"}} diagonalizes
+-- the dense matrix of the chain (BlockTriDiagonalMatrixToBlockListOfPolesDense). Both methods are
+-- asked for by name, so the test does not depend on which one is the default. They have to give
+-- the same list of poles: the same energies, the same residues after the merge of degenerate
+-- poles, and so the same G(omega).
 --
 -- The chains are made from sin and cos of integers, not from math.random, so that they are the
 -- same on every system. They cover block sizes 1, 2 and 3, real and complex blocks, a b0 that is
@@ -116,7 +118,7 @@ local function WeightBelow(T, x)
 end
 
 local function Compare(G, label)
-	local Pd = ResponseFunction.ChangeType(G, "ListOfPoles")
+	local Pd = ResponseFunction.ChangeType(G, "ListOfPoles", {{"Method", "Dense"}})
 	local Pb = ResponseFunction.ChangeType(G, "ListOfPoles", {{"Method", "Band"}})
 	local Td, Tb = ResponseFunction.ToTable(Pd), ResponseFunction.ToTable(Pb)
 	local Ed, Eb = Energies(Td), Energies(Tb)
@@ -190,9 +192,11 @@ do
 	Compare(ResponseFunction.ChangeType(P, "Tri"), "chain from poles of rank one")
 end
 
--- Band only converts block tri-diagonal response functions
-if pcall(ResponseFunction.ChangeType, ResponseFunction.ChangeType(NewChain(2, 5, 7, false), "ListOfPoles"), "ListOfPoles", {{"Method", "Band"}}) then
-	error("Method Band accepted a list of poles", 1)
+-- Band and Dense only convert block tri-diagonal response functions
+for _, m in ipairs({"Band", "Dense"}) do
+	if pcall(ResponseFunction.ChangeType, ResponseFunction.ChangeType(NewChain(2, 5, 7, false), "ListOfPoles"), "ListOfPoles", {{"Method", m}}) then
+		error("Method " .. m .. " accepted a list of poles", 1)
+	end
 end
 
 collectgarbage()
