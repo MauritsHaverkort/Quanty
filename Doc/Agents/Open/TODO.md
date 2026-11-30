@@ -494,6 +494,35 @@ type and option combinations. These functions exist to compare algorithms rather
 than for production use, and completing the matrix would be neither possible nor
 useful.
 
+### The band route from a chain to poles is not the default yet
+
+**Status:** open, a decision for the maintainer.
+
+`BlockTriDiagonalMatrixToBlockListOfPolesBand` gives the poles of a block tri-diagonal
+matrix from its band form, computing only the first block row of the eigenvectors: time
+n²(kd + BlockSize) instead of n³, memory n(kd + BlockSize) instead of n². Lua reaches it
+only as `ChangeType(G, "ListOfPoles", {{"Method","Band"}})` (test
+`ChangeTypeBand.Quanty`). Every other conversion of a chain to poles still diagonalizes
+the dense matrix: the hybridisation functions inside `CreateSpectra`, `ToSpectra` of a
+`Tri` (10 s for a chain of 2000 blocks of 1), the DMFT routines, `ConvertBlockMatrix`
+without a method. Making the band route the default would change results at the
+rounding level, and degenerate poles merge more completely (SrTiO3 Ti 3d tail: 1674
+poles, one per t2g and per eg energy, against 2794 from the dense route, which leaves
+some degenerate eigenvalues just outside the merge window), so reference values in
+tests may move.
+
+### `ChangeType` from poles of low rank to `Tri` leaves ghost pairs
+
+**Status:** open, found while testing the band route; not looked into.
+
+Twelve poles of rank one with block size 3 give, through `ChangeType(P, "Tri")`, a chain
+of twelve full blocks instead of four, and the chain's poles come back as triplets
+1e-9 to 1e-10 apart with the right summed weight. Block size 2, one pole of rank two and
+three of rank one: a pole of rank one at 0.5 comes back as two poles 9e-8 apart. The
+block Lanczos does not deflate where the Krylov space closes. `G(w)` is right to
+rounding, but the chain is longer than needed and the residues of single poles within a
+ghost cluster are not determined.
+
 ### Accuracy of the response function conversions — its own file
 
 **Status:** open, and a programme rather than a defect. See

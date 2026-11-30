@@ -222,6 +222,14 @@ or `Tensor = false` stops with "not yet implemented". A small cluster falls belo
 - `NTriFull` (blocks of the returned chain) defaults to `NTri` times the number of
   hybridisation functions. `GridPoints` sets the grid the tail poles are binned on in
   `CalculateGforHwithSigmaAsOperator` (`Core/ResponseFunction.cpp`).
+- **A long tail: convert it to poles first.** `CreateSpectra` turns each hybridisation
+  given as a chain into poles with the dense eigensystem of the whole chain. For the
+  conduction tail of SrTiO3 Ti 3d (837 blocks of 10, dimension 8370) that took 7.6 of
+  the 8.8 minutes of the spectrum and 1.1 GB. `ChangeType(Tail, "ListOfPoles",
+  {{"Method","Band"}})` (`BlockTriDiagonalMatrixToBlockListOfPolesBand`) computes only
+  the first block row of the eigenvectors from the band form of the chain: 4 s and
+  30 MB for the same poles, and the whole spectrum in 55 s. Passing the list of poles
+  to `CreateSpectra` skips its own conversion.
 - **`GridPoints` is on the scale of `H`, not of the spectrum.** A bath state is binned
   at `e_tail + E_n`, `E_n` an eigenvalue of `H` in the extended space; `<psi|H|psi>`
   (or the `E0` option) is subtracted only afterwards. A grid built on the spectrum

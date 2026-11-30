@@ -1,0 +1,201 @@
+print("--------------------------------------------------------")
+print("-- Responsefunction ChangeType ListOfPoles Band       --")
+print("--------------------------------------------------------")
+
+-- ChangeType(G, "ListOfPoles", {{"Method","Band"}}) takes the poles of a block tri-diagonal
+-- response function from its band form and computes only the first block row of the
+-- eigenvectors (BlockTriDiagonalMatrixToBlockListOfPolesBand). The default method diagonalizes
+-- the dense matrix of the chain. Both have to give the same list of poles: the same energies,
+-- the same residues after the merge of degenerate poles, and so the same G(omega).
+--
+-- The chains are made from sin and cos of integers, not from math.random, so that they are the
+-- same on every system. They cover block sizes 1, 2 and 3, real and complex blocks, a b0 that is
+-- not the identity, a chain of two identical decoupled chains (every pole degenerate, as with
+-- spin), and a deflated chain whose blocks shrink along the chain.
+
+local function Abs(x)
+	if type(x) == "number" then return math.abs(x) end
+	return math.sqrt(Complex.Re(x)^2 + Complex.Im(x)^2)
+end
+
+local function MaxDiff(x, y)
+	if type(x) ~= "table" then return Abs(x - y) end
+	local m = 0
+	for k, v in ipairs(x) do
+		local d = MaxDiff(v, y[k])
+		if d > m then m = d end
+	end
+	return m
+end
+
+local function MaxAbs(x)
+	if type(x) ~= "table" then return Abs(x) end
+	local m = 0
+	for _, v in ipairs(x) do
+		local d = MaxAbs(v)
+		if d > m then m = d end
+	end
+	return m
+end
+
+-- a pseudo random number in [-1,1] from an integer
+local function R(k) return math.sin(1.7 * k + 0.3) end
+
+-- an n x n block; complex blocks get an imaginary part, Hermitian blocks are made Hermitian
+local function Block(n, seed, complex, hermitian)
+	local M = {}
+	for i = 1, n do
+		M[i] = {}
+		for j = 1, n do
+			local x = R(seed + 7 * i + 13 * j)
+			if complex then x = x + I * R(seed + 11 * i + 5 * j + 1000) end
+			M[i][j] = x
+		end
+	end
+	if hermitian then
+		for i = 1, n do
+			for j = 1, i do
+				local h = (M[i][j] + Conjugate(M[j][i])) / 2
+				M[i][j] = h
+				M[j][i] = Conjugate(h)
+			end
+			M[i][i] = Complex.Re(M[i][i] + 0)
+		end
+	end
+	return M
+end
+
+local function Zero(n)
+	local M = {}
+	for i = 1, n do
+		M[i] = {}
+		for j = 1, n do M[i][j] = 0 end
+	end
+	return M
+end
+
+local function NewChain(n, N, seed, complex)
+	local a, b = {Block(n, seed, complex, true)}, {Block(n, seed + 1, complex, false)}
+	for k = 1, N do a[k + 1] = Block(n, seed + 100 * k, complex, true) end
+	for k = 1, N - 1 do b[k + 1] = Block(n, seed + 100 * k + 50, complex, false) end
+	return ResponseFunction.New({a, b, mu = 0, type = "Tri", name = "chain"})
+end
+
+-- The comparison does not rely on the two lists having the same length. Degenerate eigenvalues
+-- come out of the two methods equal only to a few times the rounding error, and the merge of
+-- degenerate poles has a window of ten times the rounding error, so a degenerate pole can stay
+-- split in one list and be merged in the other. Within a cluster of nearly degenerate poles the
+-- residues of the single poles are not determined either (an eigenvector is uncertain by the
+-- rounding error over the gap); only their sum is. So the test compares
+--   - every energy of one list with the nearest energy of the other,
+--   - the summed residues of the poles below every gap of the spectrum,
+--   - G(w) of both lists, and of the chain itself, at complex energies.
+local function Energies(T)
+	local E = {}
+	for k = 2, #T[1] do E[k - 1] = T[1][k] end
+	return E
+end
+
+local function Nearest(E, x)
+	local m = math.huge
+	for _, e in ipairs(E) do m = math.min(m, math.abs(e - x)) end
+	return m
+end
+
+-- the summed residue of the poles below x
+local function WeightBelow(T, x)
+	local S = Zero(#T[2][1])
+	for k = 1, #T[2] do
+		if T[1][k + 1] < x then
+			for i = 1, #S do
+				for j = 1, #S do S[i][j] = S[i][j] + T[2][k][i][j] end
+			end
+		end
+	end
+	return S
+end
+
+local function Compare(G, label)
+	local Pd = ResponseFunction.ChangeType(G, "ListOfPoles")
+	local Pb = ResponseFunction.ChangeType(G, "ListOfPoles", {{"Method", "Band"}})
+	local Td, Tb = ResponseFunction.ToTable(Pd), ResponseFunction.ToTable(Pb)
+	local Ed, Eb = Energies(Td), Energies(Tb)
+	local scale = MaxAbs(Ed) + 1
+	local dE = 0
+	for _, e in ipairs(Ed) do dE = math.max(dE, Nearest(Eb, e) / scale) end
+	for _, e in ipairs(Eb) do dE = math.max(dE, Nearest(Ed, e) / scale) end
+	local dW, wscale = 0, MaxAbs(WeightBelow(Td, math.huge)) + 1E-300
+	for k = 1, #Ed - 1 do
+		if Ed[k + 1] - Ed[k] > 1E-6 * scale then
+			local x = (Ed[k] + Ed[k + 1]) / 2
+			dW = math.max(dW, MaxDiff(WeightBelow(Td, x), WeightBelow(Tb, x)) / wscale)
+		end
+	end
+	local dG = 0
+	for k = -10, 10 do
+		local w = 0.3 * k * scale / 10
+		local Gc, Gd, Gb = G(w, 0.05 * scale), Pd(w, 0.05 * scale), Pb(w, 0.05 * scale)
+		local norm = MaxAbs(Gc) + 1E-300
+		dG = math.max(dG, MaxDiff(Gd, Gb) / norm, MaxDiff(Gc, Gb) / norm)
+	end
+	print(string.format("%-36s poles %3d / %3d  energies %.1e  weights %.1e  G(w) %.1e", label, #Ed, #Eb, dE, dW, dG))
+	if dE > 1E-10 or dW > 1E-10 or dG > 1E-11 then
+		error(label .. ": the band method does not reproduce the poles of the dense matrix", 1)
+	end
+end
+
+Compare(NewChain(1, 40, 1, false), "block size 1, real")
+Compare(NewChain(2, 30, 2, false), "block size 2, real")
+Compare(NewChain(2, 30, 3, true),  "block size 2, complex")
+Compare(NewChain(3, 25, 4, true),  "block size 3, complex")
+Compare(NewChain(3, 1, 5, true),   "block size 3, one block")
+
+-- two identical chains side by side: block size 2, diagonal blocks, every pole degenerate
+do
+	local G1 = ResponseFunction.ToTable(NewChain(1, 30, 6, false))
+	local a, b = {}, {}
+	for k = 1, #G1[1] do local x = G1[1][k][1][1] a[k] = {{x, 0}, {0, x}} end
+	for k = 1, #G1[2] do local x = G1[2][k][1][1] b[k] = {{x, 0}, {0, x}} end
+	Compare(ResponseFunction.New({a, b, mu = 0, type = "Tri", name = "twins"}), "two identical chains")
+end
+
+-- a chain whose blocks shrink: block size 3, the last two blocks with only two rows, written as
+-- the deflated parts of a chain are, rows and columns of zeros
+do
+	local G = ResponseFunction.ToTable(NewChain(3, 8, 8, true))
+	for _, k in ipairs({8, 9}) do
+		for j = 1, 3 do
+			G[1][k][3][j] = 0
+			G[1][k][j][3] = 0
+		end
+	end
+	for j = 1, 3 do G[2][8][j][3] = 0 end
+	Compare(ResponseFunction.New(G), "block size 3, the last blocks 2")
+end
+
+-- a chain from poles of rank one: block size 3, twelve poles
+do
+	local E, W = {Zero(3)}, {}
+	for k = 1, 12 do
+		local v = {R(10 * k), R(10 * k + 1) + I * R(10 * k + 2), R(10 * k + 3)}
+		local M = {}
+		for i = 1, 3 do
+			M[i] = {}
+			for j = 1, 3 do M[i][j] = v[i] * Conjugate(v[j]) end
+		end
+		E[k + 1] = 2 * R(10 * k + 4)
+		W[k] = M
+	end
+	local P = ResponseFunction.New({E, W, mu = 0, type = "ListOfPoles", name = "rank one"})
+	Compare(ResponseFunction.ChangeType(P, "Tri"), "chain from poles of rank one")
+end
+
+-- Band only converts block tri-diagonal response functions
+if pcall(ResponseFunction.ChangeType, ResponseFunction.ChangeType(NewChain(2, 5, 7, false), "ListOfPoles"), "ListOfPoles", {{"Method", "Band"}}) then
+	error("Method Band accepted a list of poles", 1)
+end
+
+collectgarbage()
+print("--------------------------------------------------------")
+print("-- End                                                --")
+print("--------------------------------------------------------")

@@ -261,6 +261,7 @@ test-jobs-Responsefunction:
           - "CalculateSelfEnergy"
           - "ChangeType"
           - "ChangeTypeAndersonBlock"
+          - "ChangeTypeBand"
           - "ChangeTypeDoubleTri"
           - "ChangeTypeDoubleTriBlock"
           - "ChangeTypeFromDoubleTri"

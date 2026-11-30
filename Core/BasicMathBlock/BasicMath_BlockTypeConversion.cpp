@@ -2239,6 +2239,385 @@ uint32_t BlockTriDiagonalMatrixToBlockListOfPoles(BlockTriDiagonalMatrixType con
   return BlockListOfPolesMergeDegeneratePoles(G, MinimalPoleDistance, RelativeDistance);
 }
 
+/*  BlockTriDiagonalMatrixToBlockListOfPolesBand gives what BlockTriDiagonalMatrixToBlockListOfPoles
+ *  gives, without the dense eigensystem of the chain.
+ *
+ *  The poles of a block tri-diagonal matrix M (dimension n = N * BlockSize, the blocks a[1..N]
+ *  on the diagonal and b[1..N-1] beside it) are its eigenvalues lambda_k, with the residues
+ *  W_k = b0^* u_k u_k^dag b0^T, u_k the first BlockSize components of eigenvector k. The dense
+ *  route computes all n x n eigenvector components to use n x BlockSize of them. Here only those
+ *  are computed:
+ *
+ *    1  M is a Hermitian band matrix with kd = 2 BlockSize - 1 diagonals below the diagonal. It is
+ *       reduced to a tri-diagonal matrix by Givens rotations in the planes of neighbouring rows,
+ *       chasing the bulge each rotation creates down the band (H. R. Schwarz, Numer. Math. 12,
+ *       231 (1968); LAPACK's zhbtrd). The tri-diagonal matrix is made real by a diagonal unitary.
+ *    2  The real tri-diagonal matrix is diagonalized by implicit QL with Wilkinson shifts.
+ *
+ *  Every rotation of both steps is also applied to R, the first BlockSize rows of the unitary
+ *  that takes the eigenvectors of the last matrix back to M. R starts as the identity and ends
+ *  as u_k in its columns: these are the Golub-Welsch weights, with BlockSize rows instead of one.
+ *  Time n^2 (kd + BlockSize) instead of n^3, memory n (kd + BlockSize) instead of n^2. The
+ *  rotations are unitary, so the eigenvalues are as accurate as those of a dense solver. Within a
+ *  set of degenerate eigenvalues the u_k are any basis; their sum, which is all the merge of
+ *  degenerate poles keeps, is not.
+ *
+ *  The matrix is held in lower band storage with one diagonal more than the band, for the bulge:
+ *  L[d*n+c] = M(c+d, c), d = 0 .. kd+1.
+ */
+static inline Complex16 BandToPolesGet(const Complex16 *L, uint32_t n, uint32_t w, uint32_t r, uint32_t c)
+{
+  Complex16 z = {0, 0};
+  if(r >= c)
+  {
+    if(r - c < w) z = L[(r - c) * n + c];
+  }
+  else
+  {
+    if(c - r < w)
+    {
+      z = L[(c - r) * n + r];
+      z.Im = -z.Im;
+    }
+  }
+  return z;
+}
+
+static inline void BandToPolesSet(Complex16 *L, uint32_t n, uint32_t w, uint32_t r, uint32_t c, Complex16 z, uint32_t *Outside)
+{
+  if(r >= c)
+  {
+    if(r - c < w) L[(r - c) * n + c] = z;
+    else if((z.Re != 0) || (z.Im != 0)) (*Outside)++;
+  }
+  else
+  {
+    z.Im = -z.Im;
+    if(c - r < w) L[(c - r) * n + r] = z;
+    else if((z.Re != 0) || (z.Im != 0)) (*Outside)++;
+  }
+}
+
+/*  M <- G M G^dag and R <- R G^dag, with G = ( c  s ; -s^* c ) acting on the rows p and p+1 */
+static void BandToPolesRotate(Complex16 *L, uint32_t n, uint32_t w, Complex16 *R, uint32_t NR, uint32_t p, double c, Complex16 s, uint32_t *Outside)
+{
+  uint32_t q, qmin, qmax, i;
+  Complex16 x, y, xn, yn, a, bb, d, X00, X01, X10, X11;
+  qmin = (p >= w) ? p - w : 0;
+  qmax = Min(n - 1, p + 1 + w);
+  for(q = qmin; q <= qmax; q++)
+  {
+    if((q == p) || (q == p + 1)) continue;
+    x = BandToPolesGet(L, n, w, p, q);
+    y = BandToPolesGet(L, n, w, p + 1, q);
+    if((x.Re == 0) && (x.Im == 0) && (y.Re == 0) && (y.Im == 0)) continue;
+    /*  xn = c x + s y,  yn = -s^* x + c y  */
+    xn.Re = c * x.Re + s.Re * y.Re - s.Im * y.Im;
+    xn.Im = c * x.Im + s.Re * y.Im + s.Im * y.Re;
+    yn.Re = c * y.Re - s.Re * x.Re - s.Im * x.Im;
+    yn.Im = c * y.Im - s.Re * x.Im + s.Im * x.Re;
+    BandToPolesSet(L, n, w, p, q, xn, Outside);
+    BandToPolesSet(L, n, w, p + 1, q, yn, Outside);
+  }
+  /*  the 2 x 2 block B = ( a  bb^* ; bb  d ), a and d real: X = G B, then G B G^dag = X G^dag  */
+  a  = L[p];
+  d  = L[p + 1];
+  bb = L[n + p];
+  /*  X00 = c a + s bb,  X01 = c bb^* + s d,  X10 = c bb - s^* a,  X11 = c d - s^* bb^*  */
+  X00.Re = c * a.Re + s.Re * bb.Re - s.Im * bb.Im;
+  X00.Im = s.Re * bb.Im + s.Im * bb.Re;
+  X01.Re = c * bb.Re + s.Re * d.Re;
+  X01.Im = -c * bb.Im + s.Im * d.Re;
+  X10.Re = c * bb.Re - s.Re * a.Re;
+  X10.Im = c * bb.Im + s.Im * a.Re;
+  X11.Re = c * d.Re - (s.Re * bb.Re - s.Im * bb.Im);
+  X11.Im = s.Re * bb.Im + s.Im * bb.Re;
+  /*  (X G^dag)(i,0) = X(i,0) c + X(i,1) s^*,  (X G^dag)(1,1) = -X(1,0) s + X(1,1) c  */
+  a.Re  = c * X00.Re + X01.Re * s.Re + X01.Im * s.Im;
+  a.Im  = 0;
+  bb.Re = c * X10.Re + X11.Re * s.Re + X11.Im * s.Im;
+  bb.Im = c * X10.Im + X11.Im * s.Re - X11.Re * s.Im;
+  d.Re  = c * X11.Re - (X10.Re * s.Re - X10.Im * s.Im);
+  d.Im  = 0;
+  L[p]     = a;
+  L[p + 1] = d;
+  L[n + p] = bb;
+  for(i = 0; i < NR; i++)
+  {
+    x = R[i * n + p];
+    y = R[i * n + p + 1];
+    /*  R(i,p) = x c + y s^*,  R(i,p+1) = -x s + y c  */
+    R[i * n + p].Re     = c * x.Re + y.Re * s.Re + y.Im * s.Im;
+    R[i * n + p].Im     = c * x.Im + y.Im * s.Re - y.Re * s.Im;
+    R[i * n + p + 1].Re = c * y.Re - (x.Re * s.Re - x.Im * s.Im);
+    R[i * n + p + 1].Im = c * y.Im - (x.Re * s.Im + x.Im * s.Re);
+  }
+}
+
+/*  the rotation in the plane (r-1, r) that makes M(r, c0) zero */
+static void BandToPolesEliminate(Complex16 *L, uint32_t n, uint32_t w, Complex16 *R, uint32_t NR, uint32_t r, uint32_t c0, uint32_t *Outside)
+{
+  Complex16 x, y, s, zero = {0, 0};
+  double ax, rho, c;
+  x = BandToPolesGet(L, n, w, r - 1, c0);
+  y = BandToPolesGet(L, n, w, r, c0);
+  if((y.Re == 0) && (y.Im == 0)) return;
+  ax  = hypot(x.Re, x.Im);
+  rho = hypot(ax, hypot(y.Re, y.Im));
+  if(ax == 0)
+  {
+    c = 0;
+    s.Re = 1;
+    s.Im = 0;
+  }
+  else
+  {
+    /*  c = |x| / rho,  s = (x / |x|) y^* / rho  */
+    c = ax / rho;
+    s.Re = (x.Re * y.Re + x.Im * y.Im) / (ax * rho);
+    s.Im = (x.Im * y.Re - x.Re * y.Im) / (ax * rho);
+  }
+  BandToPolesRotate(L, n, w, R, NR, r - 1, c, s, Outside);
+  BandToPolesSet(L, n, w, r, c0, zero, Outside);
+}
+
+uint32_t BlockTriDiagonalMatrixToBlockListOfPolesBand(BlockTriDiagonalMatrixType const * A, BlockListOfPoles * const G, double const MinimalPoleDistance, bool RelativeDistance)
+{
+  uint32_t bs = A->BlockSize, n, kd, w, k, i, j, l, m, iter, Outside = 0, NIterMax = 60;
+  uint32_t *order = NULL;
+  Complex16 *L = NULL, *R = NULL, z, phase, x;
+  double *diag = NULL, *off = NULL, ae, g, r, s, c, p, f, b, tmp;
+  bool split;
+  if((A->N == 0) || (bs == 0)) return BlockTriDiagonalMatrixToBlockListOfPoles(A, G, MinimalPoleDistance, RelativeDistance);
+  n  = A->N * bs;
+  kd = Min(2 * bs - 1, n - 1);
+  w  = kd + 2;
+  L    = (Complex16*)calloc((size_t)w * n, sizeof(Complex16));
+  R    = (Complex16*)calloc((size_t)bs * n, sizeof(Complex16));
+  diag = (double*)malloc(n * sizeof(double));
+  off  = (double*)calloc(n, sizeof(double));
+  order = (uint32_t*)malloc(n * sizeof(uint32_t));
+  if((L == NULL) || (R == NULL) || (diag == NULL) || (off == NULL) || (order == NULL))
+  {
+    printf("malloc failed in BlockTriDiagonalMatrixToBlockListOfPolesBand\n");
+    free(L); free(R); free(diag); free(off); free(order);
+    return 1;
+  }
+  /*  M in band storage: the lower triangle of a[1..N], and b[k] as the block (k-1, k) above the
+   *  diagonal, as BlockTriDiagonalMatrixToCompactMatrix writes them  */
+  for(k = 0; k < A->N; k++)
+  {
+    for(i = 0; i < bs; i++)
+    {
+      for(j = 0; j <= i; j++)
+      {
+        if(A->QComplex) z = A->a[(size_t)(k + 1) * bs * bs + i * bs + j];
+        else { z.Re = A->aRe[(size_t)(k + 1) * bs * bs + i * bs + j]; z.Im = 0; }
+        if(i == j) z.Im = 0;
+        BandToPolesSet(L, n, w, k * bs + i, k * bs + j, z, &Outside);
+      }
+    }
+    if(k + 1 < A->N)
+    {
+      for(i = 0; i < bs; i++)
+      {
+        for(j = 0; j < bs; j++)
+        {
+          if(A->QComplex) z = A->b[(size_t)(k + 1) * bs * bs + i * bs + j];
+          else { z.Re = A->bRe[(size_t)(k + 1) * bs * bs + i * bs + j]; z.Im = 0; }
+          BandToPolesSet(L, n, w, k * bs + i, (k + 1) * bs + j, z, &Outside);
+        }
+      }
+    }
+  }
+  for(i = 0; i < bs; i++) R[(size_t)i * n + i].Re = 1;
+  /*  1  band to tri-diagonal: column by column, the elements below the first sub-diagonal from
+   *     the bottom up, each followed by its bulge down the band  */
+  for(j = 0; j + 2 < n; j++)
+  {
+    for(l = Min(kd, n - 1 - j); l >= 2; l--)
+    {
+      BandToPolesEliminate(L, n, w, R, bs, j + l, j, &Outside);
+      /*  the bulge at (r + kd, r - 1), r the row just rotated into  */
+      for(m = j + l; m + kd < n; m += kd) BandToPolesEliminate(L, n, w, R, bs, m + kd, m - 1, &Outside);
+    }
+  }
+  if(Outside != 0)
+  {
+    printf("BlockTriDiagonalMatrixToBlockListOfPolesBand: %u elements fell outside the band storage\n", Outside);
+    free(L); free(R); free(diag); free(off); free(order);
+    return 1;
+  }
+  /*  the real tri-diagonal matrix: off-diagonal k becomes |M(k+1,k)| with the phases into R  */
+  phase.Re = 1;
+  phase.Im = 0;
+  for(k = 0; k < n; k++)
+  {
+    diag[k] = L[k].Re;
+    if(k > 0)
+    {
+      z  = L[n + k - 1];
+      ae = hypot(z.Re, z.Im);
+      off[k - 1] = ae;
+      if(ae > 0)
+      {
+        /*  phase_k = phase_{k-1} z^* / |z|  */
+        x.Re = (phase.Re * z.Re + phase.Im * z.Im) / ae;
+        x.Im = (phase.Im * z.Re - phase.Re * z.Im) / ae;
+        phase = x;
+      }
+      /*  R(i,k) <- R(i,k) phase_k^*  */
+      for(i = 0; i < bs; i++)
+      {
+        x = R[(size_t)i * n + k];
+        R[(size_t)i * n + k].Re = x.Re * phase.Re + x.Im * phase.Im;
+        R[(size_t)i * n + k].Im = x.Im * phase.Re - x.Re * phase.Im;
+      }
+    }
+  }
+  free(L);
+  L = NULL;
+  /*  2  implicit QL with Wilkinson shifts on (diag, off), off[k] = T(k+1,k), off[n-1] = 0  */
+  for(l = 0; l < n; l++)
+  {
+    iter = 0;
+    while(true)
+    {
+      for(m = l; m + 1 < n; m++)
+      {
+        if(fabs(off[m]) <= DBL_EPSILON * (fabs(diag[m]) + fabs(diag[m + 1]))) break;
+      }
+      if(m == l) break;
+      if(++iter > NIterMax)
+      {
+        printf("BlockTriDiagonalMatrixToBlockListOfPolesBand: QL did not converge for eigenvalue %u\n", l);
+        free(R); free(diag); free(off); free(order);
+        return 1;
+      }
+      g = (diag[l + 1] - diag[l]) / (2 * off[l]);
+      r = hypot(g, 1.0);
+      g = diag[m] - diag[l] + off[l] / (g + ((g >= 0) ? r : -r));
+      s = 1;
+      c = 1;
+      p = 0;
+      split = false;
+      for(i = m; i-- > l; )
+      {
+        f = s * off[i];
+        b = c * off[i];
+        r = hypot(f, g);
+        off[i + 1] = r;
+        if(r == 0)
+        {
+          /*  the matrix splits at i+1: start again on the shorter piece  */
+          diag[i + 1] -= p;
+          off[m] = 0;
+          split = true;
+          break;
+        }
+        s = f / r;
+        c = g / r;
+        g = diag[i + 1] - p;
+        r = (diag[i] - g) * s + 2 * c * b;
+        p = s * r;
+        diag[i + 1] = g + p;
+        g = c * r - b;
+        for(k = 0; k < bs; k++)
+        {
+          Complex16 *zi = &(R[(size_t)k * n + i]), *zi1 = &(R[(size_t)k * n + i + 1]);
+          tmp = zi1->Re;
+          zi1->Re = s * zi->Re + c * tmp;
+          zi->Re  = c * zi->Re - s * tmp;
+          tmp = zi1->Im;
+          zi1->Im = s * zi->Im + c * tmp;
+          zi->Im  = c * zi->Im - s * tmp;
+        }
+      }
+      if(split) continue;
+      diag[l] -= p;
+      off[l] = g;
+      off[m] = 0;
+    }
+  }
+  /*  the poles, ordered by energy: W_k = x x^dag with x = b0^* u_k  */
+  for(k = 0; k < n; k++) order[k] = k;
+  for(k = 1; k < n; k++)
+  {
+    m = order[k];
+    for(i = k; (i > 0) && (diag[order[i - 1]] > diag[m]); i--) order[i] = order[i - 1];
+    order[i] = m;
+  }
+  G->N = n;
+  G->BlockSize = bs;
+  G->QComplex = A->QComplex;
+  if(InitBlockListOfPoles(G))
+  {
+    printf("InitBlockListOfPoles failed in BlockTriDiagonalMatrixToBlockListOfPolesBand\n");
+    free(R); free(diag); free(off); free(order);
+    return 1;
+  }
+  {
+    Complex16 *xv = (Complex16*)malloc(bs * sizeof(Complex16));
+    size_t pos;
+    if(xv == NULL)
+    {
+      printf("malloc failed in BlockTriDiagonalMatrixToBlockListOfPolesBand\n");
+      free(R); free(diag); free(off); free(order);
+      return 1;
+    }
+    for(k = 0; k < n; k++)
+    {
+      m = order[k];
+      for(i = 0; i < bs; i++)
+      {
+        xv[i].Re = 0;
+        xv[i].Im = 0;
+        for(j = 0; j < bs; j++)
+        {
+          if(A->QComplex) z = A->b[i * bs + j];
+          else { z.Re = A->bRe[i * bs + j]; z.Im = 0; }
+          x = R[(size_t)j * n + m];
+          /*  xv_i += b0(i,j)^* u_j  */
+          xv[i].Re += z.Re * x.Re + z.Im * x.Im;
+          xv[i].Im += z.Re * x.Im - z.Im * x.Re;
+        }
+      }
+      pos = (size_t)k * (1 + bs * bs);
+      if(A->QComplex)
+      {
+        G->V[pos].Re = diag[m];
+        G->V[pos].Im = 0;
+        for(i = 0; i < bs; i++)
+        {
+          for(j = 0; j < bs; j++)
+          {
+            /*  W(i,j) = xv_i xv_j^*  */
+            G->V[pos + 1 + i * bs + j].Re = xv[i].Re * xv[j].Re + xv[i].Im * xv[j].Im;
+            G->V[pos + 1 + i * bs + j].Im = xv[i].Im * xv[j].Re - xv[i].Re * xv[j].Im;
+          }
+        }
+      }
+      else
+      {
+        G->VRe[pos] = diag[m];
+        for(i = 0; i < bs; i++)
+        {
+          for(j = 0; j < bs; j++) G->VRe[pos + 1 + i * bs + j] = xv[i].Re * xv[j].Re;
+        }
+      }
+    }
+    free(xv);
+  }
+  free(R);
+  free(diag);
+  free(off);
+  free(order);
+  if(A->QComplex) memcpy(G->a0, A->a, (size_t)bs * bs * sizeof(Complex16));
+  else            memcpy(G->a0Re, A->aRe, (size_t)bs * bs * sizeof(double));
+  G->mu = A->mu;
+  return BlockListOfPolesMergeDegeneratePoles(G, MinimalPoleDistance, RelativeDistance);
+}
+
 uint32_t BlockTriDiagonalMatrixToBlockListOfPolesVariableGrid(BlockTriDiagonalMatrixType const * A, BlockListOfPoles * const G, const double * const Grid, const uint32_t NGridPoints)
 {
   //TODO: all
