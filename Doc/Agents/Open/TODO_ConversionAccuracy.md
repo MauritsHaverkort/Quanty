@@ -130,7 +130,9 @@ Read "agrees to 1e-13" in commit messages and test comments as "agrees to 1e-13
 on a uniform grid at `Gamma` of 0.3 and 0.02".
 
 Note also that the two families do not use the same algorithm.
-`DiagonalMatrixBlockTridiagonalize` passes `ReOrthogonalize = true`, so every
+`DiagonalMatrixBlockTridiagonalize` runs a block Lanczos with full
+re-orthogonalization (`DiagonalMatrixBlockLanczosReal` and `…Complex`, classical
+Gram–Schmidt twice against all earlier blocks), so every
 `Block…` conversion that goes through a block Lanczos is the
 full-re-orthogonalization row of the table above, while the non-block `a → d` is
 RKPW. Block and non-block conversions of the same input therefore should *not*

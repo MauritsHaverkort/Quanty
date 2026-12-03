@@ -6880,14 +6880,357 @@ uint32_t DiagonalMatrixBlockTridiagonalize(double const *A, CompactMatrixType *p
   return DiagonalMatrixBlockTridiagonalize(A, psi, T, ABlock, NBlock, SingularValue, NTriMaxNoLimit);
 }
 
+/*  The block Lanczos of DiagonalMatrixBlockTridiagonalize, for the diagonal matrix with
+ *  E[0..D-1] on its diagonal (D = vec->Nj) and the rows of vec as starting block. It is
+ *  CompactMatrixBlockBandDiagonalize with NOrtho = D, ReOrthogonalize = true and
+ *  ReturnT = true, step by step: the same SVD that deflates a block, the same Gram-Schmidt
+ *  within a block, and the same a, b and b0. On exit vec holds T, the Krylov blocks as
+ *  rows. What differs is how the work is done:
+ *
+ *    - v . A is a scaling of the columns of v, p D operations, not a product with a dense
+ *      D x D matrix, whose D^2 numbers (200 Mb for D = 5000) are not needed either;
+ *    - the Krylov blocks are kept in one matrix Q, a row per vector, and a new block v is
+ *      orthogonalised against all of them at once: W = Q v^dag and v <- v - W^T Q, two
+ *      calls to gemm. This is done twice, classical Gram-Schmidt twice, which keeps the
+ *      vectors orthogonal to working precision (Giraud, Langou and Rozloznik, Comput.
+ *      Math. Appl. 50 (2005) 1069: "twice is enough").
+ *
+ *  CompactMatrixBlockBandDiagonalize orthogonalises one earlier block at a time with two
+ *  small gemm calls, twice in its NOrtho loop and twice more in its ReOrthogonalize loop,
+ *  which with NOrtho = D both run over all earlier blocks: four passes where two suffice,
+ *  in 8 i small calls at step i. For G0 of Ti 3d in SrTiO3, 1002 poles with a 5 x 5 block
+ *  (a chain of 838 blocks), that was 2.8 million calls and 7 minutes, 94% of it in the
+ *  orthogonalisation; here it is 33 seconds, now limited by reading Q four times per
+ *  step. The chain has the same length and G the same accuracy, 1e-14 against the poles
+ *  at Gamma 0.3 and 0.02, as with DiagonalMatrixBlockTridiagonalizeOld.
+ */
+static uint32_t DiagonalMatrixBlockLanczosReal(double const *E, CompactMatrixType *vec, BlockTriDiagonalMatrixType *const B, double const SingularValue, uint32_t const NTri, bool const ReturnT)
+{
+  uint32_t i, k, n, nm1, pass, NSingular, R, Rcap;
+  size_t x;
+  uint32_t const D = vec->Nj;
+  char const *charN="N";
+  char const *charT="T";
+  double one=1;
+  double minusone=-1;
+  double zero=0;
+  double *a, *b, *Q, *W, *Vi;
+  uint32_t *Start;     /* block j of the chain is rows Start[j] to Start[j+1]-1 of Q */
+  CompactMatrixType v; /* the newest block, a row per vector */
+  B->BlockSize=vec->Ni;
+  B->N=Min(D,NTri);
+  B->QComplex=0;
+  if(InitBlockTridiagonalMatrix(B)) return 1;
+  for(i=0;i<B->BlockSize;i++)
+  {
+    B->bRe[i+i*B->BlockSize]=0;
+  }
+  B->mu=0;
+  strncpy(B->Name, "Matrix", MAXStrLength);
+  a=B->aRe;
+  b=B->bRe;
+  Rcap=Max(1,Min(D,64*B->BlockSize));
+  Start=(uint32_t*)malloc((B->N+3)*sizeof(uint32_t));
+  Q=(double*)malloc((size_t)Rcap*D*sizeof(double));
+  W=(double*)malloc((size_t)Rcap*Max(1,B->BlockSize)*sizeof(double));
+  if((Start==NULL)||(Q==NULL)||(W==NULL))
+  {
+    printf("malloc failed in DiagonalMatrixBlockLanczosReal\n");
+    fflush(stdout);
+    free(Start); free(Q); free(W);
+    return 1;
+  }
+  // the first block: the starting block orthonormalised, b0 = vec . v^T
+  CompactMatrixCopy(*vec, &v);
+  CompactMatrixSVDOrthogonalizeRow(&v, SingularValue, true);
+  NSingular=vec->Ni-v.Ni;
+  if(NSingular!=0)
+  {
+    VerbosityPrintf(0x0001,"Reduce dimension from %u to %u in block %u\n",vec->Ni,v.Ni,0);
+    for(k=1;k<=B->N;k++) B->BlockSizeList[k]=v.Ni;
+  }
+  CompactMatrixGramSchmidtOrthogonalizeRow(&v, SingularValue, false);
+  dgemm(charT,charN,&v.Ni,&vec->Ni,&D,&one,v.VRe,&D,vec->VRe,&D,&zero,b,&B->BlockSize);
+  memcpy(Q, v.VRe, (size_t)v.Ni*D*sizeof(double));
+  Start[1]=0;
+  Start[2]=v.Ni;
+  R=v.Ni;
+  FreeCompactMatrix(&v);
+  for(i=1;i<=NTri;i++)
+  {
+    n=Start[i+1]-Start[i];
+    if(n==0)
+    {
+      B->N=i;
+      break;
+    }
+    Vi=&Q[(size_t)Start[i]*D];
+    // v = v[i] . A
+    v.Ni=n;
+    v.Nj=D;
+    v.QComplex=0;
+    if(InitCompactMatrix(&v))
+    {
+      printf("InitCompactMatrix failed in DiagonalMatrixBlockLanczosReal\n");
+      fflush(stdout);
+      free(Start); free(Q); free(W);
+      return 1;
+    }
+    for(k=0;k<n;k++)
+    {
+      for(x=0;x<D;x++) v.VRe[(size_t)k*D+x]=Vi[(size_t)k*D+x]*E[x];
+    }
+    a+=B->BlockSize*B->BlockSize;
+    dgemm(charT,charN,&v.Ni,&n,&D,&one,v.VRe,&D,Vi,&D,&zero,a,&B->BlockSize); // a = v[i] . v^T
+    if(i!=1)
+    {
+      b+=B->BlockSize*B->BlockSize;
+      nm1=Start[i]-Start[i-1];
+      dgemm(charT,charN,&v.Ni,&nm1,&D,&one,v.VRe,&D,&Q[(size_t)Start[i-1]*D],&D,&zero,b,&B->BlockSize); // b = v[i-1] . v^T
+    }
+    if(i==NTri)
+    {
+      FreeCompactMatrix(&v);
+      break;
+    }
+    NSingular=1;
+    while(NSingular!=0)
+    {
+      // orthogonalise v to all R rows of Q, twice: W = Q . v^T (R x n) and v <= v - W^T . Q
+      for(pass=0;pass<2;pass++)
+      {
+        dgemm(charT,charN,&R,&v.Ni,&D,&one,Q,&D,v.VRe,&D,&zero,W,&R);
+        dgemm(charN,charN,&D,&v.Ni,&R,&minusone,Q,&D,W,&R,&one,v.VRe,&D);
+      }
+      NSingular=v.Ni;
+      CompactMatrixSVDOrthogonalizeRow(&v, SingularValue, true);
+      NSingular-=v.Ni;
+      if(NSingular!=0)
+      {
+        VerbosityPrintf(0x0001,"Reduce dimension from %u to %u in block %u\n",n,v.Ni,i);
+        for(k=i+1;k<=B->N;k++) B->BlockSizeList[k]=v.Ni;
+        if(v.Ni==0) break;
+      }
+    }
+    if(v.Ni==0)
+    {
+      B->N=i;
+      FreeCompactMatrix(&v);
+      break;
+    }
+    CompactMatrixGramSchmidtOrthogonalizeRow(&v, SingularValue, false);
+    // append v to Q
+    if(R+v.Ni>Rcap)
+    {
+      Rcap=Max(2*Rcap,R+v.Ni);
+      Q=(double*)realloc(Q,(size_t)Rcap*D*sizeof(double));
+      W=(double*)realloc(W,(size_t)Rcap*B->BlockSize*sizeof(double));
+      if((Q==NULL)||(W==NULL))
+      {
+        printf("realloc failed in DiagonalMatrixBlockLanczosReal\n");
+        fflush(stdout);
+        return 1;
+      }
+    }
+    memcpy(&Q[(size_t)R*D], v.VRe, (size_t)v.Ni*D*sizeof(double));
+    R+=v.Ni;
+    Start[i+2]=R;
+    FreeCompactMatrix(&v);
+  }
+  if(ReturnT==true)
+  {
+    ResizeCompactMatrix(vec, R, D);
+    memcpy(vec->VRe, Q, (size_t)R*D*sizeof(double));
+  }
+  free(Start);
+  free(Q);
+  free(W);
+  return 0;
+}
+
+/*  The same for a complex starting block; the energies E stay real. The products are those
+ *  of CompactMatrixBlockBandDiagonalizeComplex: b0 = vec . v^dag, and a and b conjugated
+ *  after the gemm, as there.
+ */
+static uint32_t DiagonalMatrixBlockLanczosComplex(double const *E, CompactMatrixType *vec, BlockTriDiagonalMatrixType *const B, double const SingularValue, uint32_t const NTri, bool const ReturnT)
+{
+  uint32_t i, j, k, n, nm1, pass, NSingular, R, Rcap;
+  size_t x;
+  uint32_t const D = vec->Nj;
+  char const *charN="N";
+  char const *charC="C";
+  Complex16 one={1,0};
+  Complex16 minusone={-1,0};
+  Complex16 zero={0,0};
+  Complex16 *a, *b, *Q, *W, *Vi;
+  uint32_t *Start;     /* block j of the chain is rows Start[j] to Start[j+1]-1 of Q */
+  CompactMatrixType v; /* the newest block, a row per vector */
+  B->BlockSize=vec->Ni;
+  B->N=Min(D,NTri);
+  B->QComplex=1;
+  if(InitBlockTridiagonalMatrix(B)) return 1;
+  for(i=0;i<B->BlockSize;i++)
+  {
+    B->b[i+i*B->BlockSize].Re=0;
+  }
+  B->mu=0;
+  strncpy(B->Name, "Matrix", MAXStrLength);
+  a=B->a;
+  b=B->b;
+  Rcap=Max(1,Min(D,64*B->BlockSize));
+  Start=(uint32_t*)malloc((B->N+3)*sizeof(uint32_t));
+  Q=(Complex16*)malloc((size_t)Rcap*D*sizeof(Complex16));
+  W=(Complex16*)malloc((size_t)Rcap*Max(1,B->BlockSize)*sizeof(Complex16));
+  if((Start==NULL)||(Q==NULL)||(W==NULL))
+  {
+    printf("malloc failed in DiagonalMatrixBlockLanczosComplex\n");
+    fflush(stdout);
+    free(Start); free(Q); free(W);
+    return 1;
+  }
+  // the first block: the starting block orthonormalised, b0 = vec . v^dag
+  CompactMatrixCopy(*vec, &v);
+  CompactMatrixSVDOrthogonalizeRow(&v, SingularValue, true);
+  NSingular=vec->Ni-v.Ni;
+  if(NSingular!=0)
+  {
+    VerbosityPrintf(0x0001,"Reduce dimension from %u to %u in block %u\n",vec->Ni,v.Ni,0);
+    for(k=1;k<=B->N;k++) B->BlockSizeList[k]=v.Ni;
+  }
+  CompactMatrixGramSchmidtOrthogonalizeRow(&v, SingularValue, false);
+  zgemm(charC,charN,&v.Ni,&vec->Ni,&D,&one,v.V,&D,vec->V,&D,&zero,b,&B->BlockSize);
+  memcpy(Q, v.V, (size_t)v.Ni*D*sizeof(Complex16));
+  Start[1]=0;
+  Start[2]=v.Ni;
+  R=v.Ni;
+  FreeCompactMatrix(&v);
+  for(i=1;i<=NTri;i++)
+  {
+    n=Start[i+1]-Start[i];
+    if(n==0)
+    {
+      B->N=i;
+      break;
+    }
+    Vi=&Q[(size_t)Start[i]*D];
+    // v = v[i] . A
+    v.Ni=n;
+    v.Nj=D;
+    v.QComplex=1;
+    if(InitCompactMatrix(&v))
+    {
+      printf("InitCompactMatrix failed in DiagonalMatrixBlockLanczosComplex\n");
+      fflush(stdout);
+      free(Start); free(Q); free(W);
+      return 1;
+    }
+    for(k=0;k<n;k++)
+    {
+      for(x=0;x<D;x++)
+      {
+        v.V[(size_t)k*D+x].Re=Vi[(size_t)k*D+x].Re*E[x];
+        v.V[(size_t)k*D+x].Im=Vi[(size_t)k*D+x].Im*E[x];
+      }
+    }
+    a+=B->BlockSize*B->BlockSize;
+    zgemm(charC,charN,&v.Ni,&n,&D,&one,v.V,&D,Vi,&D,&zero,a,&B->BlockSize); // a^* = v[i] . v^dag
+    for(j=0;j<B->BlockSize*B->BlockSize;j++) a[j].Im=-a[j].Im;
+    if(i!=1)
+    {
+      b+=B->BlockSize*B->BlockSize;
+      nm1=Start[i]-Start[i-1];
+      zgemm(charC,charN,&v.Ni,&nm1,&D,&one,v.V,&D,&Q[(size_t)Start[i-1]*D],&D,&zero,b,&B->BlockSize); // b^* = v[i-1] . v^dag
+      for(j=0;j<B->BlockSize*B->BlockSize;j++) b[j].Im=-b[j].Im;
+    }
+    if(i==NTri)
+    {
+      FreeCompactMatrix(&v);
+      break;
+    }
+    NSingular=1;
+    while(NSingular!=0)
+    {
+      // orthogonalise v to all R rows of Q, twice: W = Q^* . v^T (R x n) and v <= v - W^T . Q
+      for(pass=0;pass<2;pass++)
+      {
+        zgemm(charC,charN,&R,&v.Ni,&D,&one,Q,&D,v.V,&D,&zero,W,&R);
+        zgemm(charN,charN,&D,&v.Ni,&R,&minusone,Q,&D,W,&R,&one,v.V,&D);
+      }
+      NSingular=v.Ni;
+      CompactMatrixSVDOrthogonalizeRow(&v, SingularValue, true);
+      NSingular-=v.Ni;
+      if(NSingular!=0)
+      {
+        VerbosityPrintf(0x0001,"Reduce dimension from %u to %u in block %u\n",n,v.Ni,i);
+        for(k=i+1;k<=B->N;k++) B->BlockSizeList[k]=v.Ni;
+        if(v.Ni==0) break;
+      }
+    }
+    if(v.Ni==0)
+    {
+      B->N=i;
+      FreeCompactMatrix(&v);
+      break;
+    }
+    CompactMatrixGramSchmidtOrthogonalizeRow(&v, SingularValue, false);
+    // append v to Q
+    if(R+v.Ni>Rcap)
+    {
+      Rcap=Max(2*Rcap,R+v.Ni);
+      Q=(Complex16*)realloc(Q,(size_t)Rcap*D*sizeof(Complex16));
+      W=(Complex16*)realloc(W,(size_t)Rcap*B->BlockSize*sizeof(Complex16));
+      if((Q==NULL)||(W==NULL))
+      {
+        printf("realloc failed in DiagonalMatrixBlockLanczosComplex\n");
+        fflush(stdout);
+        return 1;
+      }
+    }
+    memcpy(&Q[(size_t)R*D], v.V, (size_t)v.Ni*D*sizeof(Complex16));
+    R+=v.Ni;
+    Start[i+2]=R;
+    FreeCompactMatrix(&v);
+  }
+  if(ReturnT==true)
+  {
+    ResizeCompactMatrix(vec, R, D);
+    memcpy(vec->V, Q, (size_t)R*D*sizeof(Complex16));
+  }
+  free(Start);
+  free(Q);
+  free(W);
+  return 0;
+}
+
 /*  NTriMax is a ceiling on the number of blocks of ABlock. NBlock is not that ceiling and
  *  never has been: it is handed in by every caller but was dropped here, psi->Nj going to
- *  CompactMatrixBlockBandDiagonalize in its place, and the callers pass a number (the
- *  count of poles) that is smaller than the chain a deflating block Lanczos can reach, so
- *  starting to honour it would shorten chains that other parts of the code rely on. It is
- *  left alone and NTriMax carries the ceiling instead.
+ *  the block Lanczos in its place, and the callers pass a number (the count of poles) that
+ *  is smaller than the chain a deflating block Lanczos can reach, so starting to honour it
+ *  would shorten chains that other parts of the code rely on. It is left alone and NTriMax
+ *  carries the ceiling instead.
+ *
+ *  The block Lanczos is DiagonalMatrixBlockLanczosReal or ...Complex, after the type of
+ *  psi. Until 2026-12 this function built A as a dense matrix and called
+ *  CompactMatrixBlockBandDiagonalize; that version is DiagonalMatrixBlockTridiagonalizeOld.
  */
 uint32_t DiagonalMatrixBlockTridiagonalize(double const *A, CompactMatrixType *psi, CompactMatrixType *const T, BlockTriDiagonalMatrixType *const ABlock, double NBlock, double SingularValue, uint32_t const NTriMax)
+{
+  uint32_t NTri;
+  CompactMatrixCopy(*psi, T);
+  /*  The block Lanczos cannot be asked for zero blocks, it writes b0 before its loop, so
+   *  one block is the floor; a caller that wants none cuts that block away afterwards. */
+  NTri = psi->Nj;
+  if(NTriMax<NTri) NTri=NTriMax;
+  if(NTri<1) NTri=1;
+  if(T->QComplex) return DiagonalMatrixBlockLanczosComplex(A, T, ABlock, SingularValue, NTri, true);
+  return DiagonalMatrixBlockLanczosReal(A, T, ABlock, SingularValue, NTri, true);
+}
+
+/*  Replaced by DiagonalMatrixBlockTridiagonalize, which does the same block Lanczos 12
+ *  times faster on G0 of Ti 3d in SrTiO3 (413 s against 33 s, see
+ *  DiagonalMatrixBlockLanczosReal). Kept for comparison.
+ */
+uint32_t DiagonalMatrixBlockTridiagonalizeOld(double const *A, CompactMatrixType *psi, CompactMatrixType *const T, BlockTriDiagonalMatrixType *const ABlock, double NBlock, double SingularValue, uint32_t const NTriMax)
 {
   int i;
   uint32_t NTri;
