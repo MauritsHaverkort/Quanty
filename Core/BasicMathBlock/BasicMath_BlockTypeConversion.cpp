@@ -827,10 +827,11 @@ uint32_t BlockListOfPolesToBlockTridiagonalMatrix(BlockListOfPoles const A, Bloc
  *  A chain longer than NTriMax blocks is cut while chasing; its first NTriMax blocks are exact.
  *
  *  Time N_poles x N_blocks x p^3, memory N_blocks x p^2: no re-orthogonalisation and no basis of
- *  the Krylov space. All operations are unitary, so the method is stable. The chain has the
- *  same blocks as that of the block Lanczos up to a unitary within each block (the coefficients
- *  differ, G does not), and its length follows the rank of the weights, so poles of low rank do
- *  not leave the ghost pairs of the Lanczos (TODO.md).
+ *  the Krylov space. All operations are unitary, so the method is stable. The chain spans the
+ *  same blocks as that of the block Lanczos, and RKPWHermitianGauge puts it in the gauge of the
+ *  Lanczos, with Hermitian couplings, so that without deflation the two chains are the same
+ *  coefficient by coefficient. Its length follows the rank of the weights, so poles of low rank
+ *  do not leave the ghost pairs of the Lanczos (TODO.md).
  *
  *  Everything is done in complex numbers; for a real A they stay real (LAPACK's Householder
  *  steps on real numbers give real numbers) and the real parts are returned.
@@ -859,6 +860,185 @@ static uint32_t RKPWReserve(Complex16 **x, size_t *cap, size_t n)
     fflush(stdout);
     return 1;
   }
+  return 0;
+}
+
+/*  The gauge of the RKPW chain, that of the block Lanczos. The chase leaves each block in the
+ *  basis of its SVD: the coupling of block j to block j-1 (or of block 0 to the impurity) is
+ *  S V^dag, its states sorted by coupling strength and, within singular values that are equal,
+ *  rotated arbitrarily. The block Lanczos takes as block j the Loewdin orthonormalised images of
+ *  the states of block j-1, which makes the coupling C = J(j, j-1) Hermitian and positive
+ *  definite: state m of block j belongs to state m of block j-1, the largest couplings are on
+ *  the diagonal, and orbitals that are related by symmetry are treated in the same way (for a G
+ *  that is block diagonal, every block of the chain is). Here each block j, from the first down,
+ *  is rotated by the unitary V of the polar decomposition C = V P = (L R^dag)(R S R^dag), after
+ *  block j-1 has been, so that C becomes P. P and V are unique when C is not singular, so
+ *  without deflation this is the chain of the block Lanczos.
+ *
+ *  When block j is smaller than block j-1 (deflation), C is t_j x t_{j-1} and has no polar form.
+ *  Then t_j states of block j-1 are kept, as the Lanczos keeps them: one at a time the state of
+ *  smallest leverage, the norm of its column in the right singular vectors of C, is dropped,
+ *  and the square part of C on the states that are kept is made Hermitian and positive. The
+ *  Lanczos makes the polar factor of its Loewdin images Hermitian instead, which is not the
+ *  same; neither is unique when states of equal leverage compete for a place.
+ *
+ *  Ach[j] is t_j x t_j, Bch[j-1] = J(j, j-1) is t_j x t_{j-1} and K = J(0, impurity) is t_0 x p,
+ *  all row major with p columns.
+ */
+static uint32_t RKPWHermitianGauge(Complex16 *const Ach, Complex16 *const Bch, Complex16 *const K, uint32_t const *const tsz, uint32_t const n, uint32_t const p)
+{
+  uint32_t j, a, b, m, tj, tprev, ns, drop;
+  uint32_t LWORK = 8 * p + 64;
+  int INFO;
+  double lev, levmin;
+  size_t const pp = (size_t)p * p;
+  char const *charA = "A";
+  char const *charN = "N";
+  Complex16 z, u, w;
+  Complex16 *C;
+  Complex16 *Cs = (Complex16*)malloc(pp * sizeof(Complex16));
+  Complex16 *Lm = (Complex16*)malloc(pp * sizeof(Complex16));
+  Complex16 *VT = (Complex16*)malloc(pp * sizeof(Complex16));
+  Complex16 *V = (Complex16*)malloc(pp * sizeof(Complex16));
+  Complex16 *T = (Complex16*)malloc(pp * sizeof(Complex16));
+  Complex16 *WORK = (Complex16*)malloc(LWORK * sizeof(Complex16));
+  double *Sv = (double*)malloc((p + 1) * sizeof(double));
+  double *RWORK = (double*)malloc((5 * p + 5) * sizeof(double));
+  uint32_t *keep = (uint32_t*)malloc((p + 1) * sizeof(uint32_t));
+  if((Cs == NULL) || (Lm == NULL) || (VT == NULL) || (V == NULL) || (T == NULL) || (WORK == NULL) || (Sv == NULL) || (RWORK == NULL) || (keep == NULL))
+  {
+    printf("malloc failed in RKPWHermitianGauge\n");
+    fflush(stdout);
+    free(Cs); free(Lm); free(VT); free(V); free(T); free(WORK); free(Sv); free(RWORK); free(keep);
+    return 1;
+  }
+  for(j = 0; j < n; j++)
+  {
+    tj = tsz[j];
+    tprev = (j == 0) ? p : tsz[j - 1];
+    C = (j == 0) ? K : &Bch[(size_t)(j - 1) * pp];
+    /*  the states of block j-1 that are kept: drop the one of smallest leverage until t_j are left  */
+    ns = tprev;
+    for(a = 0; a < tprev; a++) keep[a] = a;
+    while(ns > tj)
+    {
+      for(a = 0; a < tj; a++) for(b = 0; b < ns; b++) Cs[a + b * tj] = C[a * p + keep[b]];
+      zgesvd(charN, charA, &tj, &ns, Cs, &tj, Sv, Lm, &tj, VT, &ns, WORK, &LWORK, RWORK, &INFO);
+      if(INFO != 0)
+      {
+        printf("zgesvd failed with INFO %d in RKPWHermitianGauge\n", INFO);
+        fflush(stdout);
+        free(Cs); free(Lm); free(VT); free(V); free(T); free(WORK); free(Sv); free(RWORK); free(keep);
+        return 1;
+      }
+      drop = 0;
+      levmin = DBL_MAX;
+      for(b = 0; b < ns; b++)
+      {
+        lev = 0;
+        for(m = 0; m < tj; m++) lev += VT[m + b * ns].Re * VT[m + b * ns].Re + VT[m + b * ns].Im * VT[m + b * ns].Im;
+        if(lev <= levmin) { levmin = lev; drop = b; }
+      }
+      for(b = drop; b + 1 < ns; b++) keep[b] = keep[b + 1];
+      ns--;
+    }
+    /*  the polar decomposition of the square part, Cs = L S VT: V = L VT  */
+    for(a = 0; a < tj; a++) for(b = 0; b < tj; b++) Cs[a + b * tj] = C[a * p + keep[b]];
+    zgesvd(charA, charA, &tj, &tj, Cs, &tj, Sv, Lm, &tj, VT, &tj, WORK, &LWORK, RWORK, &INFO);
+    if(INFO != 0)
+    {
+      printf("zgesvd failed with INFO %d in RKPWHermitianGauge\n", INFO);
+      fflush(stdout);
+      free(Cs); free(Lm); free(VT); free(V); free(T); free(WORK); free(Sv); free(RWORK); free(keep);
+      return 1;
+    }
+    for(a = 0; a < tj; a++)
+    {
+      for(b = 0; b < tj; b++)
+      {
+        z.Re = 0; z.Im = 0;
+        for(m = 0; m < tj; m++)
+        {
+          u = Lm[a + m * tj];
+          w = VT[m + b * tj];
+          z.Re += u.Re * w.Re - u.Im * w.Im;
+          z.Im += u.Re * w.Im + u.Im * w.Re;
+        }
+        V[a * p + b] = z;
+      }
+    }
+    /*  C <- V^dag C  */
+    for(a = 0; a < tj; a++)
+    {
+      for(b = 0; b < tprev; b++)
+      {
+        z.Re = 0; z.Im = 0;
+        for(m = 0; m < tj; m++)
+        {
+          u = V[m * p + a];
+          w = C[m * p + b];
+          z.Re += u.Re * w.Re + u.Im * w.Im;
+          z.Im += u.Re * w.Im - u.Im * w.Re;
+        }
+        T[a * p + b] = z;
+      }
+    }
+    for(a = 0; a < tj; a++) for(b = 0; b < tprev; b++) C[a * p + b] = T[a * p + b];
+    /*  Ach[j] <- V^dag Ach[j] V  */
+    C = &Ach[(size_t)j * pp];
+    for(a = 0; a < tj; a++)
+    {
+      for(b = 0; b < tj; b++)
+      {
+        z.Re = 0; z.Im = 0;
+        for(m = 0; m < tj; m++)
+        {
+          u = C[a * p + m];
+          w = V[m * p + b];
+          z.Re += u.Re * w.Re - u.Im * w.Im;
+          z.Im += u.Re * w.Im + u.Im * w.Re;
+        }
+        T[a * p + b] = z;
+      }
+    }
+    for(a = 0; a < tj; a++)
+    {
+      for(b = 0; b < tj; b++)
+      {
+        z.Re = 0; z.Im = 0;
+        for(m = 0; m < tj; m++)
+        {
+          u = V[m * p + a];
+          w = T[m * p + b];
+          z.Re += u.Re * w.Re + u.Im * w.Im;
+          z.Im += u.Re * w.Im - u.Im * w.Re;
+        }
+        C[a * p + b] = z;
+      }
+    }
+    /*  Bch[j] = J(j+1, j) <- J(j+1, j) V  */
+    if(j + 1 < n)
+    {
+      C = &Bch[(size_t)j * pp];
+      for(a = 0; a < tsz[j + 1]; a++)
+      {
+        for(b = 0; b < tj; b++)
+        {
+          z.Re = 0; z.Im = 0;
+          for(m = 0; m < tj; m++)
+          {
+            u = C[a * p + m];
+            w = V[m * p + b];
+            z.Re += u.Re * w.Re - u.Im * w.Im;
+            z.Im += u.Re * w.Im + u.Im * w.Re;
+          }
+          T[a * p + b] = z;
+        }
+      }
+      for(a = 0; a < tsz[j + 1]; a++) for(b = 0; b < tj; b++) C[a * p + b] = T[a * p + b];
+    }
+  }
+  free(Cs); free(Lm); free(VT); free(V); free(T); free(WORK); free(Sv); free(RWORK); free(keep);
   return 0;
 }
 
@@ -1151,6 +1331,7 @@ uint32_t BlockListOfPolesToBlockTridiagonalMatrixRKPW(BlockListOfPoles const A, 
     }
     n = nnew;
   }
+  if(RKPWHermitianGauge(Ach, Bch, K, tsz, n, p)) return 1;
 
   /*  the chain in the storage of BlockTriDiagonalMatrixType: a[k] row major, b[k] the block
    *  (k, k+1) above the diagonal, b[0] with G = a0 + b0^* [(w - J)^-1]_11 b0^T, so b0 = K^T  */

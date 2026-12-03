@@ -4,15 +4,18 @@ print("--------------------------------------------------------")
 
 -- A block list of poles becomes a chain (Tri, And, Nat, DoubleTri) by a block Lanczos,
 -- {{"Method","Lanczos"}}, the default, or by the block version of the method of Rutishauser,
--- Kahan, Pal and Walker, {{"Method","RKPW"}} (BlockListOfPolesToBlockTridiagonalMatrixRKPW). The
--- chains differ by a unitary within each block; G(omega) has to be the same as that of the poles.
+-- Kahan, Pal and Walker, {{"Method","RKPW"}} (BlockListOfPolesToBlockTridiagonalMatrixRKPW). RKPW
+-- puts its chain in the gauge of the Lanczos, with Hermitian couplings (RKPWHermitianGauge), so
+-- that without deflation the two chains are the same; G(omega) has to be that of the poles.
 --
 -- Checked, for both methods and all four targets: G(omega) of the result against G(omega) of the
 -- poles, on a grid across the poles, at a Lorentzian broadening of 0.3 and of 0.02. Checked for
 -- RKPW alone: the length of the chain, which is the summed rank of the weights divided by the
 -- block size, also for poles of rank one, where the block Lanczos leaves ghost pairs (TODO.md);
--- that NTriMax gives the first blocks of the whole chain; and that the method is refused for
--- anything that is not a block list of poles going to a chain.
+-- that NTriMax gives the first blocks of the whole chain; that the chain is that of the Lanczos
+-- when nothing deflates; that a G that is block diagonal gives a chain that is block diagonal,
+-- also after deflation; and that the method is refused for anything that is not a block list of
+-- poles going to a chain.
 --
 -- The poles are made from sin of integers, not from math.random, so that they are the same on
 -- every system. The cases are real with full rank, complex with rank one, and complex with mixed
@@ -153,6 +156,76 @@ do
 	end
 	print(string.format("NTriMax 10: the first blocks differ from those of the whole chain by %.2e", d / m))
 	if d > 1e-12 * m then error("RKPW with NTriMax does not give the first blocks of the whole chain", 1) end
+end
+
+-- without deflation the RKPW chain is that of the Lanczos, coefficient by coefficient: both have
+-- Hermitian, positive couplings, and these are unique. Both agree to 1e-13 here; the threshold
+-- leaves a margin for the loss of orthogonality of the Lanczos on other platforms.
+do
+	local L = ResponseFunction.ToTable(ResponseFunction.ChangeType(Cases[1].G, "Tri", {{"Method", "Lanczos"}}))
+	local R = ResponseFunction.ToTable(ResponseFunction.ChangeType(Cases[1].G, "Tri", {{"Method", "RKPW"}}))
+	local d, m = 0, 0
+	for s = 1, 2 do
+		for k = 1, #R[s] do
+			for i = 1, 2 do
+				for j = 1, 2 do
+					d = math.max(d, Abs(L[s][k][i][j] - R[s][k][i][j]))
+					m = math.max(m, Abs(L[s][k][i][j]))
+				end
+			end
+		end
+	end
+	print(string.format("real, full rank: the RKPW chain differs from the Lanczos chain by %.2e", d / m))
+	if (#L[1] ~= #R[1]) or (d > 1e-8 * m) then error("the RKPW chain is not that of the Lanczos", 1) end
+end
+
+-- symmetry: orbital 1 has poles of its own at the first NA energies, orbitals 2 and 3 have
+-- complex weights of rank two at all of them. The chain of orbital 1 ends after NA blocks,
+-- where the chain deflates from 3 to 2 states; at no block may it couple orbital 1 to 2 and 3.
+do
+	local NA, NPoles = 10, 20
+	local Et, Wt = {{{0, 0, 0}, {0, 0, 0}, {0, 0, 0}}}, {}
+	for k = 1, NPoles do
+		Et[k + 1] = 2.5 * R(7 * k + 2)
+		local M = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}}
+		if k <= NA then M[1][1] = 0.2 + R(11 * k)^2 end
+		for r = 1, 2 do
+			local v = {R(13 * k + 5 * r), R(13 * k + 5 * r + 1) + I * R(13 * k + 5 * r + 2)}
+			for i = 1, 2 do for j = 1, 2 do M[i + 1][j + 1] = M[i + 1][j + 1] + v[i] * Conjugate(v[j]) end end
+		end
+		Wt[k] = M
+	end
+	local G = ResponseFunction.New({Et, Wt, mu = 0, type = "ListOfPoles", name = "block diagonal"})
+	local T = ResponseFunction.ToTable(ResponseFunction.ChangeType(G, "Tri", {{"Method", "RKPW"}}))
+	if #T[1] - 1 ~= NPoles then error("RKPW gives a chain of "..(#T[1] - 1).." blocks for a block diagonal G, not "..NPoles, 1) end
+	-- the orbital that state i of block b (0 the impurity) belongs to: 1 for orbital 1, 2 for 2 and 3
+	local function Group(b, i)
+		if b <= NA then return (i == 1) and 1 or 2 end
+		return 2
+	end
+	local big, cross, herm = 0, 0, 0
+	for k = 1, #T[1] do
+		for i = 1, 3 do
+			for j = 1, 3 do
+				-- a = T[1][k] is the block of state k - 1, b = T[2][k] its coupling to block k
+				local a = T[1][k][i][j]
+				big = math.max(big, Abs(a))
+				if (k > 1) and (Group(k - 1, i) ~= Group(k - 1, j)) then cross = math.max(cross, Abs(a)) end
+				if T[2][k] ~= nil then
+					local b = T[2][k][i][j]
+					big = math.max(big, Abs(b))
+					if Group(k - 1, i) ~= Group(k, j) then cross = math.max(cross, Abs(b)) end
+					if k <= NA then herm = math.max(herm, Abs(b - Conjugate(T[2][k][j][i]))) end
+				end
+			end
+		end
+	end
+	print(string.format("block diagonal G: coupling between the orbitals %.2e, b not Hermitian by %.2e, relative", cross / big, herm / big))
+	if cross > 1e-10 * big then error("RKPW couples orbitals that G does not couple", 1) end
+	if herm > 1e-10 * big then error("RKPW gives couplings that are not Hermitian", 1) end
+	local d = MaxDiff(ResponseFunction.ToSpectra(G, {{"Emin", -3.5}, {"Emax", 3.5}, {"NE", 3000}, {"GammaL", 0.02}}), ResponseFunction.ToSpectra(ResponseFunction.ChangeType(G, "Tri", {{"Method", "RKPW"}}), {{"Emin", -3.5}, {"Emax", 3.5}, {"NE", 3000}, {"GammaL", 0.02}}))
+	print(string.format("block diagonal G: relative difference in G %.2e", d))
+	if d > Threshold then error(string.format("ChangeType Tri with Method RKPW: G differs by %.2e from that of the poles", d), 1) end
 end
 
 -- the methods convert a block list of poles to a chain, and nothing else

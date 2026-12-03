@@ -61,6 +61,8 @@ What was checked:
   block 5), measured on this Mac; 4 s and 30 MB against 7.6 min and 1.1 GB for Band and Dense
   from `DMFT.md`. The accuracies 1e-14 and 1e-13 are those of
   `TestScripts/Responsefunction/ChangeTypeRKPW.Quanty` and of the SrTiO3 case.
+- The sentence that both methods give the chain in the same form follows `RKPWHermitianGauge`
+  (later on 2026-12-03); the output of the example did not change with it.
 
 ## Version tags
 

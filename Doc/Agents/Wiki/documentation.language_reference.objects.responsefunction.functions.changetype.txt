@@ -55,7 +55,7 @@ Where the transformation is built on a recursion — the (block) Lanczos that tu
 ===== Methods =====
 
 ###
-**From a list of poles to a chain.** A list of poles with matrix valued weights $W_k$ is turned into a chain (//Tri//, and on the way to //And//, //Nat// and //DoubleTri//) in one of two ways. Both give the same response function; the $a_i$ and $b_i$ of the two chains differ by a unitary transformation within each block.
+**From a list of poles to a chain.** A list of poles with matrix valued weights $W_k$ is turned into a chain (//Tri//, and on the way to //And//, //Nat// and //DoubleTri//) in one of two ways. Both give the same response function, and both give the chain in the same form, with Hermitian and positive couplings $b_i$: the state $m$ of one block belongs to the state $m$ of the block before, and orbitals that $G(\omega)$ does not couple stay uncoupled all along the chain. When no block becomes smaller the two chains are the same. Where a block becomes smaller (the chain of some orbitals ends before that of others), the choice of the states that continue is not unique, and the two methods can differ by a unitary transformation within the blocks that follow.
 ###
 
   * "Lanczos": a block Lanczos on the poles, which keeps every vector of the chain orthogonal to all previous ones. It is the more accurate of the two, with $G(\omega)$ correct to about $10^{-14}$ relative, but its time grows with the number of poles times the square of the length of the chain. For a $5 \times 5$ Green's function given as 1503 poles (the $3d$ shell of Ti in SrTiO$_3$ on a grid of 20 meV) the transformation to //Nat// takes about half a minute.

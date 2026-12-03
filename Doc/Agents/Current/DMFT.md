@@ -185,7 +185,12 @@ re-orthogonalisation (`{"Method","Lanczos"}`, the default,
 poles on a 20 meV grid, block 5, chains of 243 and 838 blocks) the Lanczos takes 33 s
 and gives `G` to 1e-14, RKPW 4 s and 1e-13; before 2026-12-03 the Lanczos took 7 min.
 RKPW makes the chain as long as the summed rank of the weights, so poles of low rank
-give no ghost blocks.
+give no ghost blocks. It puts its chain in the gauge of the Lanczos (`RKPWHermitianGauge`,
+since 2026-12-03): Hermitian, positive couplings, so state m of a block belongs to state m
+of the block before. Without deflation the two chains are then the same; for the SrTiO3 G0
+every coefficient agrees to 3e-13 and both are diagonal in the five d orbitals. Where a
+block shrinks, the states that continue are chosen by leverage, as in the Lanczos, but the
+square part that is made Hermitian differs, so the chains can differ after it.
 
 `ToOperator` on a `Nat` returns three things:
 
