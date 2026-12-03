@@ -2585,7 +2585,25 @@ int   CalculateGBathFromGandSigmaEigensystem(ResponsefunctionType  * const G, Re
         }
       }
     }
-    BlockListOfPolesMergeDegeneratePoles(GBathLP, Epsilon, false);
+    /*  At a pole of Sigma, G^-1 + Sigma is infinite and GBath has no pole, but MGBath, which
+     *  is not Hermitian, has a defective eigenvalue there whose weight on the impurity is
+     *  zero. Rounding splits it into two eigenvalues about sqrt(DBL_EPSILON) times the band
+     *  width apart (4e-9 to 1e-8 in TestScripts/Responsefunction/CalculateGBathFromGAndSigma),
+     *  with large complex weights that cancel only as a pair. Merged before
+     *  MakeBlockListOfPolesPhysical, they add up to nothing; left apart, that function moves
+     *  their negative real parts away and leaves the imaginary parts behind (a pole of weight
+     *  -9e-14 I in the CI, December 2026). So poles closer than sqrt(DBL_EPSILON) times the
+     *  band width are merged; two true poles that close are merged at their weighted mean
+     *  energy, which is exact to second order in their distance.  */
+    {
+      double Emin = DBL_MAX, Emax = -DBL_MAX;
+      for(k=0;k<GBathLP->N;k++)
+      {
+        Emin = Min(Emin, val[k].Re);
+        Emax = Max(Emax, val[k].Re);
+      }
+      BlockListOfPolesMergeDegeneratePoles(GBathLP, Max(Epsilon, sqrt(DBL_EPSILON) * (Emax - Emin)), false);
+    }
     MakeBlockListOfPolesPhysical(GBathLP);
   }
   else

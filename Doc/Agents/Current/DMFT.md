@@ -105,6 +105,14 @@ Without it the hybridisation came out wrong by 0.33 instead of 4e-5.
 `Format` option is parsed but no conversion is done (a TODO in the routine): the
 result has whatever type the method produced.
 
+`"Eigensystem"` diagonalises the chains of `G` and `Sigma` coupled by `i B0`, a matrix
+that is not Hermitian. At every pole of `Sigma` it has a defective eigenvalue of zero
+weight, which rounding splits into a pair about `sqrt(DBL_EPSILON)` times the band width
+apart, with complex weights that cancel only as a pair. For a block `G` such pairs are
+merged before `MakeBlockListOfPolesPhysical` (since 2026-12-03); before, a pair left
+apart could leave a pole of imaginary weight (-9e-14 I in the CI). The scalar branch
+keeps only the real part of each weight and merges with `Epsilon` alone.
+
 It is the route that fails. With a Mott pole in `Sigma`, `zeta = w - Sigma(w)` sweeps
 through infinity and `G^-1 + Sigma` is a difference of two huge numbers. Against the
 exact law `Delta -> <(eps - <eps>)^2> / zeta`, the subtraction is lost at
