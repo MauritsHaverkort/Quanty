@@ -174,6 +174,9 @@ int ConvertBlockMatrix(const ResponsefunctionType *const Min, ResponsefunctionTy
   {
     case 'l': // original list of poles
     {
+      /*  Method "RKPW" takes the chain of the poles from BlockListOfPolesToBlockTridiagonalMatrixRKPW,
+       *  any other the block Lanczos  */
+      bool const RKPW = (Method != NULL) && (strcmp(Method, "RKPW") == 0);
       switch (type|32)     // target type
       {
         case 'l':
@@ -185,19 +188,19 @@ int ConvertBlockMatrix(const ResponsefunctionType *const Min, ResponsefunctionTy
         case 't':
         {
           Mout->data = (void*) malloc(sizeof(BlockTriDiagonalMatrixType));
-          BlockListOfPolesToBlockTridiagonalMatrix(*(BlockListOfPoles*)Min->data, (BlockTriDiagonalMatrixType*)Mout->data, ((BlockListOfPoles*)(Min->data))->N, SingularValue, NTriMaxVal);
+          BlockListOfPolesToBlockTridiagonalMatrix(*(BlockListOfPoles*)Min->data, (BlockTriDiagonalMatrixType*)Mout->data, ((BlockListOfPoles*)(Min->data))->N, SingularValue, NTriMaxVal, RKPW);
         }
         break;
         case 'a':
         {
           Mout->data = (void*) malloc(sizeof(BlockAndersonMatrixType));
-          BlockListOfPolesToBlockAndersonMatrix(*(BlockListOfPoles*)Min->data, (BlockAndersonMatrixType*)Mout->data,  ((BlockListOfPoles*)(Min->data))->N+1, SingularValue);
+          BlockListOfPolesToBlockAndersonMatrix(*(BlockListOfPoles*)Min->data, (BlockAndersonMatrixType*)Mout->data,  ((BlockListOfPoles*)(Min->data))->N+1, SingularValue, RKPW);
         }
         break;
         case 'n':
         {
           Mout->data = (void*) malloc(sizeof(BlockNaturalImpurityOrbitalMatrixType));
-          BlockListOfPolesToBlockNaturalImpurityOrbitalMatrix((BlockListOfPoles*)(Min->data), (BlockNaturalImpurityOrbitalMatrixType*)(Mout->data), T, SingularValue, ((BlockListOfPoles*)(Min->data))->N+1, ((BlockListOfPoles*)(Min->data))->N+1, NTriMaxVal, NTriMaxCon);
+          BlockListOfPolesToBlockNaturalImpurityOrbitalMatrix((BlockListOfPoles*)(Min->data), (BlockNaturalImpurityOrbitalMatrixType*)(Mout->data), T, SingularValue, ((BlockListOfPoles*)(Min->data))->N+1, ((BlockListOfPoles*)(Min->data))->N+1, NTriMaxVal, NTriMaxCon, RKPW);
         }
         break;
         case 'd':
@@ -205,7 +208,7 @@ int ConvertBlockMatrix(const ResponsefunctionType *const Min, ResponsefunctionTy
           Mout->data = (void*) malloc(sizeof(BlockDoubleTriDiagonalMatrixType));
           /* a negative MinimalPoleDistance asks for the standard value, which
              BlockListOfPolesMergeDegeneratePoles decides */
-          if(BlockListOfPolesToBlockDoubleTriDiagonalMatrix((BlockListOfPoles*)(Min->data), (BlockDoubleTriDiagonalMatrixType*)Mout->data, T, SingularValue, MinimalPoleDistance))
+          if(BlockListOfPolesToBlockDoubleTriDiagonalMatrix((BlockListOfPoles*)(Min->data), (BlockDoubleTriDiagonalMatrixType*)Mout->data, T, SingularValue, MinimalPoleDistance, RKPW))
           {
             printf("BlockListOfPolesToBlockDoubleTriDiagonalMatrix failed in ConvertBlockMatrix\n");
             free(Mout->data);

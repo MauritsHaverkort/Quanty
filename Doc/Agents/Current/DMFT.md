@@ -178,6 +178,15 @@ chain. A pole counts as occupied by a Fermi function at `EffectivekBT`, whose de
 for `Nat` and `DoubleTri` is `sqrt(DBL_MIN)`, a step. `NTriMax`, `NTriMaxVal` and
 `NTriMaxCon` cap the chains (header of `LuaChangeTypeResponseFunction`).
 
+From a block list of poles the chains are made by a block Lanczos with full
+re-orthogonalisation (`{"Method","Lanczos"}`, the default,
+`DiagonalMatrixBlockTridiagonalize`) or by a block RKPW (`{"Method","RKPW"}`,
+`BlockListOfPolesToBlockTridiagonalMatrixRKPW`). For G0 of Ti 3d in SrTiO3 (1503
+poles on a 20 meV grid, block 5, chains of 243 and 838 blocks) the Lanczos takes 33 s
+and gives `G` to 1e-14, RKPW 4 s and 1e-13; before 2026-12-03 the Lanczos took 7 min.
+RKPW makes the chain as long as the summed rank of the weights, so poles of low rank
+give no ghost blocks.
+
 `ToOperator` on a `Nat` returns three things:
 
 - the operator;

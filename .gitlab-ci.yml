@@ -266,6 +266,7 @@ test-jobs-Responsefunction:
           - "ChangeTypeDoubleTriBlock"
           - "ChangeTypeFromDoubleTri"
           - "ChangeTypeNTriMax"
+          - "ChangeTypeRKPW"
           - "Chop"
           - "CreateBitMasks"
           - "Deflation"

@@ -1,0 +1,164 @@
+print("--------------------------------------------------------")
+print("-- Responsefunction ChangeType Method Lanczos / RKPW   --")
+print("--------------------------------------------------------")
+
+-- A block list of poles becomes a chain (Tri, And, Nat, DoubleTri) by a block Lanczos,
+-- {{"Method","Lanczos"}}, the default, or by the block version of the method of Rutishauser,
+-- Kahan, Pal and Walker, {{"Method","RKPW"}} (BlockListOfPolesToBlockTridiagonalMatrixRKPW). The
+-- chains differ by a unitary within each block; G(omega) has to be the same as that of the poles.
+--
+-- Checked, for both methods and all four targets: G(omega) of the result against G(omega) of the
+-- poles, on a grid across the poles, at a Lorentzian broadening of 0.3 and of 0.02. Checked for
+-- RKPW alone: the length of the chain, which is the summed rank of the weights divided by the
+-- block size, also for poles of rank one, where the block Lanczos leaves ghost pairs (TODO.md);
+-- that NTriMax gives the first blocks of the whole chain; and that the method is refused for
+-- anything that is not a block list of poles going to a chain.
+--
+-- The poles are made from sin of integers, not from math.random, so that they are the same on
+-- every system. The cases are real with full rank, complex with rank one, and complex with mixed
+-- ranks and two poles at the same energy (which RKPW adds up first).
+
+local function Abs(x)
+	if type(x) == "number" then return math.abs(x) end
+	return math.sqrt(Complex.Re(x)^2 + Complex.Im(x)^2)
+end
+
+-- a pseudo random number in [-1,1] from an integer
+local function R(k) return math.sin(1.7 * k + 0.3 * k * k) end
+
+-- the largest difference of two sets of spectra, relative to the largest value of the first
+local function MaxDiff(S1, S2)
+	local t1, t2 = Spectra.ToTable(S1), Spectra.ToTable(S2)
+	local d, m = 0, 0
+	for s = 1, #t1 do
+		for p = 1, #t1[s] do
+			d = math.max(d, Abs(t1[s][p][2] - t2[s][p][2]))
+			m = math.max(m, Abs(t1[s][p][2]))
+		end
+	end
+	return d / m
+end
+
+-- a weight of the given rank: the sum of rank terms v v^dag, v complex if complex is true
+local function Weight(n, rank, seed, complex)
+	local M = {}
+	for i = 1, n do
+		M[i] = {}
+		for j = 1, n do M[i][j] = 0 end
+	end
+	for r = 1, rank do
+		local v = {}
+		for i = 1, n do
+			v[i] = R(seed + 10 * r + i)
+			if complex then v[i] = v[i] + I * R(seed + 10 * r + i + 500) end
+		end
+		for i = 1, n do
+			for j = 1, n do M[i][j] = M[i][j] + v[i] * Conjugate(v[j]) end
+		end
+	end
+	return M
+end
+
+-- poles of block size n with energies E[k] and weights of rank Rank[k]
+local function Poles(n, E, Rank, complex, name)
+	local Z = {}
+	for i = 1, n do
+		Z[i] = {}
+		for j = 1, n do Z[i][j] = 0 end
+	end
+	local Et, Wt = {Z}, {}
+	for k = 1, #E do
+		Et[k + 1] = E[k]
+		Wt[k] = Weight(n, Rank[k], 37 * k, complex)
+	end
+	return ResponseFunction.New({Et, Wt, mu = 0, type = "ListOfPoles", name = name})
+end
+
+-- the threshold on G: both methods give 1e-13 at Gamma 0.02 on these cases (RKPW a few times
+-- more than Lanczos), so 1e-10 keeps a margin of about a thousand for other platforms
+local Threshold = 1e-10
+
+local Cases = {}
+do
+	local E, Rank = {}, {}
+	for k = 1, 40 do E[k] = 3 * R(5 * k + 3); Rank[k] = 2 end
+	Cases[#Cases + 1] = {G = Poles(2, E, Rank, false, "real, full rank"), n = 2, Rank = Rank, Emin = -4, Emax = 4}
+end
+do
+	local E, Rank = {}, {}
+	for k = 1, 12 do E[k] = 2 * R(10 * k + 4); Rank[k] = 1 end
+	Cases[#Cases + 1] = {G = Poles(3, E, Rank, true, "complex, rank one"), n = 3, Rank = Rank, Emin = -3, Emax = 3}
+end
+do
+	local E, Rank = {}, {}
+	for k = 1, 30 do E[k] = 2.5 * R(3 * k + 1); Rank[k] = 1 + (k % 3) end
+	E[30] = E[29]
+	Cases[#Cases + 1] = {G = Poles(3, E, Rank, true, "complex, mixed rank"), n = 3, Rank = Rank, Emin = -3.5, Emax = 3.5}
+end
+
+for _, case in ipairs(Cases) do
+	for _, target in ipairs({"Tri", "And", "Nat", "DoubleTri"}) do
+		for _, method in ipairs({"Lanczos", "RKPW"}) do
+			local GC = ResponseFunction.ChangeType(case.G, target, {{"Method", method}})
+			for _, Gamma in ipairs({0.3, 0.02}) do
+				local opt = {{"Emin", case.Emin}, {"Emax", case.Emax}, {"NE", 3000}, {"GammaL", Gamma}}
+				local d = MaxDiff(ResponseFunction.ToSpectra(case.G, opt), ResponseFunction.ToSpectra(GC, opt))
+				print(string.format("%-20s %-9s %-7s Gamma %-4g  relative difference in G %.2e", case.G.Name or "", target, method, Gamma, d))
+				if d > Threshold then
+					error(string.format("ChangeType %s with Method %s: G differs by %.2e from that of the poles", target, method, d), 1)
+				end
+			end
+		end
+	end
+end
+
+-- the length of the RKPW chain: the summed rank of the weights in blocks of n, the last block
+-- smaller when the sum does not divide by n. The two poles at the same energy in the last case
+-- are one pole, whose rank is that of the sum of the weights, at most n.
+for c, case in ipairs(Cases) do
+	local States = 0
+	for k, r in ipairs(case.Rank) do States = States + r end
+	if c == 3 then States = States - case.Rank[29] - case.Rank[30] + math.min(case.n, case.Rank[29] + case.Rank[30]) end
+	local NBlocks = math.ceil(States / case.n)
+	local T = ResponseFunction.ToTable(ResponseFunction.ChangeType(case.G, "Tri", {{"Method", "RKPW"}}))
+	print(string.format("case %d: %d states, a chain of %d blocks with RKPW (expected %d)", c, States, #T[1] - 1, NBlocks))
+	if #T[1] - 1 ~= NBlocks then
+		error(string.format("RKPW gives a chain of %d blocks for %d states in blocks of %d", #T[1] - 1, States, case.n), 1)
+	end
+end
+
+-- NTriMax cuts the chase; the blocks that are kept are those of the whole chain
+do
+	local G = Cases[1].G
+	local Full = ResponseFunction.ToTable(ResponseFunction.ChangeType(G, "Tri", {{"Method", "RKPW"}}))
+	local Cut  = ResponseFunction.ToTable(ResponseFunction.ChangeType(G, "Tri", {{"Method", "RKPW"}, {"NTriMax", 10}}))
+	if #Cut[1] ~= 11 then error("RKPW with NTriMax 10 gives "..(#Cut[1] - 1).." blocks", 1) end
+	local d, m = 0, 0
+	for s = 1, 2 do
+		for k = 1, #Cut[s] do
+			for i = 1, 2 do
+				for j = 1, 2 do
+					d = math.max(d, Abs(Cut[s][k][i][j] - Full[s][k][i][j]))
+					m = math.max(m, Abs(Full[s][k][i][j]))
+				end
+			end
+		end
+	end
+	print(string.format("NTriMax 10: the first blocks differ from those of the whole chain by %.2e", d / m))
+	if d > 1e-12 * m then error("RKPW with NTriMax does not give the first blocks of the whole chain", 1) end
+end
+
+-- the methods convert a block list of poles to a chain, and nothing else
+do
+	local G = Cases[1].G
+	local Tri = ResponseFunction.ChangeType(G, "Tri")
+	for _, method in ipairs({"Lanczos", "RKPW"}) do
+		if pcall(ResponseFunction.ChangeType, Tri, "Nat", {{"Method", method}}) then
+			error("Method "..method.." accepted a block tri-diagonal matrix", 1)
+		end
+		if pcall(ResponseFunction.ChangeType, G, "ListOfPoles", {{"Method", method}}) then
+			error("Method "..method.." accepted ListOfPoles as target", 1)
+		end
+	end
+	print("Methods Lanczos and RKPW are refused where they do not apply")
+end

@@ -506,6 +506,25 @@ block Lanczos does not deflate where the Krylov space closes. `G(w)` is right to
 rounding, but the chain is longer than needed and the residues of single poles within a
 ghost cluster are not determined.
 
+`{{"Method","RKPW"}}` (`BlockListOfPolesToBlockTridiagonalMatrixRKPW`, since 2026-12-03)
+does not have the problem: its chain has the summed rank of the weights, four blocks for
+the twelve poles above (`TestScripts/Responsefunction/ChangeTypeRKPW.Quanty`). The
+Lanczos, still the default, is unchanged.
+
+### `ToSpectra` of a block `Nat` leaves out its `a0`
+
+**Status:** open, found 2026-12-03 while testing `Method` `RKPW`; not looked into.
+
+A block list of poles with `a0` not zero, converted with `ChangeType(G, "Nat")`, keeps
+`a0` in the outer `a0` of the result (`ToTable` shows it), but
+`ResponseFunction.ToSpectra` of that `Nat` differs from `ToSpectra` of the poles by
+exactly `-a0` at every energy: far from the poles the poles and the `Tri` give `a0`, the
+`Nat` gives 0. The same with the Lanczos and with RKPW, and in the binary before either
+change, so it is in the evaluation of the `Nat`, not in the conversion. It contradicts
+the table of the entry on the reserved-zero slots above, which lists
+`…MatrixToSpectra` as adding `A->a0`. With `a0 = 0`, the usual case for a bath, the two
+agree to 1e-14.
+
 ### Accuracy of the response function conversions — its own file
 
 **Status:** open, and a programme rather than a defect. See
