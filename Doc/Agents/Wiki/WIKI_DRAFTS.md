@@ -41,6 +41,27 @@ What was checked:
 - The Hermiticity sentences on the function pages and the overview describe the symmetrization
   of the commit after `bf448269`; without it Eigensystem warns about the Ce³⁺ Hamiltonian.
 
+Added 2026-12-03, the `Method` option of `ChangeType` (branch `BlockLanczosSpeed`, and
+`Band`/`Dense` from the merged branch `ChainToPolesBand`). One existing page changes; no
+images. Paste it only once `BlockLanczosSpeed` is in `develop`: the methods `"Lanczos"` and
+`"RKPW"` exist only there.
+
+| file | page |
+|---|---|
+| `documentation.language_reference.objects.responsefunction.functions.changetype.txt` | `ChangeType`: the option `Method` in the option list (tagged New in 0.9.1), a section Methods on Lanczos/RKPW and Band/Dense, a second example with both methods on twelve poles of rank one, and one sentence on RKPW and `NTriMax`. The rest is the live page unchanged |
+
+What was checked:
+
+- The live source was fetched with `?do=export_raw` on 2026-12-03 and edited; the page had no
+  `Method` option at all, so `Band` and `Dense` (2026-11-30) are documented here too.
+- The new example was run with the build of `743a7ef3` (exit 0) and its output pasted as it is,
+  with the one "Reduce dimension" line the Lanczos prints. Transformed back to poles, the
+  Lanczos chain of that example gives 32 poles, the closest 1.1e-14 apart, the RKPW chain 12.
+- The times on the page: 33 s against 4 s for G0 of Ti 3d in SrTiO3 to `Nat` (1503 poles,
+  block 5), measured on this Mac; 4 s and 30 MB against 7.6 min and 1.1 GB for Band and Dense
+  from `DMFT.md`. The accuracies 1e-14 and 1e-13 are those of
+  `TestScripts/Responsefunction/ChangeTypeRKPW.Quanty` and of the SrTiO3 case.
+
 ## Version tags
 
 The current tags are `New in 0.9.1` and `Modified in 0.9.1`, for everything that is
