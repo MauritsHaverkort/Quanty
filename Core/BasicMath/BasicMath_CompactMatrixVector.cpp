@@ -1152,6 +1152,7 @@ uint32_t CompactMatrixAddMultiply(char const TransA, char const TransB, CompactM
   Ap=(CompactMatrixType*)A;
   Bp=(CompactMatrixType*)B;
   Cp=C;
+  bool FreeAp=false, FreeBp=false;
   if((Cp->QComplex)&&(A->QComplex==0))
   {
     Ap= (CompactMatrixType*)malloc(sizeof(CompactMatrixType));
@@ -1163,6 +1164,7 @@ uint32_t CompactMatrixAddMultiply(char const TransA, char const TransB, CompactM
     {
       Ap->V[i].Re=A->VRe[i];
     }
+    FreeAp=true;
   }
   if((Cp->QComplex)&&(B->QComplex==0))
   {
@@ -1175,17 +1177,43 @@ uint32_t CompactMatrixAddMultiply(char const TransA, char const TransB, CompactM
     {
       Bp->V[i].Re=B->VRe[i];
     }
+    FreeBp=true;
   }
-  // replace * by N and conjugate Ap or Bp
+  /*  replace * by N and conjugate a copy of a complex A or B. The copy is needed: A and B
+   *  are const, and conjugating them in place and back afterwards, as this did, is a data
+   *  race when other threads read the same matrix. EvaluateBlockAndersonMatrix, called in
+   *  an OpenMP loop by BlockAndersonMatrixToSpectraWithBroadening, multiplies with b0 of
+   *  the one Anderson matrix all threads share, and ToSpectra of a complex block And came
+   *  out wrong with more than one thread. A real matrix is its own conjugate.  */
   if(TransAp=='*')
   {
     TransAp='N';
-    CompactMatrixConjugate(Ap);
+    if(A->QComplex)
+    {
+      Ap= (CompactMatrixType*)malloc(sizeof(CompactMatrixType));
+      Ap->Ni=A->Ni;
+      Ap->Nj=A->Nj;
+      Ap->QComplex=1;
+      InitCompactMatrix(Ap);
+      memcpy(Ap->V, A->V, (size_t)A->Ni*A->Nj*sizeof(Complex16));
+      CompactMatrixConjugate(Ap);
+      FreeAp=true;
+    }
   }
   if(TransBp=='*')
   {
     TransBp='N';
-    CompactMatrixConjugate(Bp);
+    if(B->QComplex)
+    {
+      Bp= (CompactMatrixType*)malloc(sizeof(CompactMatrixType));
+      Bp->Ni=B->Ni;
+      Bp->Nj=B->Nj;
+      Bp->QComplex=1;
+      InitCompactMatrix(Bp);
+      memcpy(Bp->V, B->V, (size_t)B->Ni*B->Nj*sizeof(Complex16));
+      CompactMatrixConjugate(Bp);
+      FreeBp=true;
+    }
   }
   // test if dimensions are ok and set Nk
   if((TransA=='N')||(TransA=='*'))
@@ -1243,22 +1271,13 @@ uint32_t CompactMatrixAddMultiply(char const TransA, char const TransB, CompactM
   {
     dgemm(&TransBp,&TransAp,&(Cp->Nj),&(Cp->Ni),&Nk,&(ALPHA.Re),Bp->VRe,&LDB,Ap->VRe,&LDA,&(BETA.Re),Cp->VRe,&LDC);
   }
-  // replace * by N and conjugate Ap or Bp
-  if((TransA=='*')&&(A->QComplex))
-  {
-    CompactMatrixConjugate(Ap);
-  }
-  if((TransB=='*')&&(B->QComplex))
-  {
-    CompactMatrixConjugate(Bp);
-  }
-  // free Ap and Bp if needed
-  if((Cp->QComplex)&&(A->QComplex==0))
+  // free Ap and Bp if they are copies
+  if(FreeAp)
   {
     FreeCompactMatrix(Ap);
     free(Ap);
   }
-  if((Cp->QComplex)&&(B->QComplex==0))
+  if(FreeBp)
   {
     FreeCompactMatrix(Bp);
     free(Bp);
