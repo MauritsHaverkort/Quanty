@@ -240,10 +240,22 @@ static int LuaChangeTypeResponseFunction(lua_State *L)
   {
     return luaL_error(L, "Error in ChangeType, second argument needs to be a string containgin either: \"And\", \"Tri\", \"ListOfPoles\", \"NaturalImpurityOrbital\", \"Nat\", \"DoubleTri\", \"DTri\", \"Userdata\", \"Table\" and not %s\n",convert);
   }
+  /*  Method "Lanczos" (the default) and "RKPW" choose how a block list of poles becomes a chain,
+   *  for Tri, And, Nat and DoubleTri: by a block Lanczos (DiagonalMatrixBlockTridiagonalize) or
+   *  by BlockListOfPolesToBlockTridiagonalMatrixRKPW. Only a block list of poles takes them.  */
+  bool PolesToChainMethod = (strcmp(Options.Method, "Lanczos")==0)||(strcmp(Options.Method, "RKPW")==0);
+  if(PolesToChainMethod)
+  {
+    bool ChainTarget = (strcmp(convert, "Tri")==0)||(strcmp(convert, "And")==0)||(strcmp(convert, "NaturalImpurityOrbital")==0)||(strcmp(convert, "Nat")==0)||(strcmp(convert, "DoubleTri")==0)||(strcmp(convert, "DTri")==0);
+    if((!ChainTarget)||(Min->Block!=true)||((Min->type|32)!='l'))
+    {
+      return luaL_error(L, "Error in ChangeType: Method \"%s\" converts a block list of poles to Tri, And, Nat or DoubleTri\n",Options.Method);
+    }
+  }
   // test if options are valid and set standard values
   if(strcmp(convert, "Tri")==0)
   {
-    if(strcmp(Options.Method, "Default")==0)
+    if((strcmp(Options.Method, "Default")==0)||PolesToChainMethod)
     {
       if(Options.SingularValue==ValueNotSet) Options.SingularValue=1000*DBL_EPSILON;;
       if(Options.MinimalPoleWeigth!=ValueNotSet) return luaL_error(L, "Error in ChangeType Method \" %s \" Does not suport MinimalPoleWeigth for conversion to Tri\n",Options.Method);
@@ -257,7 +269,7 @@ static int LuaChangeTypeResponseFunction(lua_State *L)
   }
   else if(strcmp(convert, "And")==0)
   {
-    if(strcmp(Options.Method, "Default")==0)
+    if((strcmp(Options.Method, "Default")==0)||PolesToChainMethod)
     {
       if(Options.SingularValue==ValueNotSet) Options.SingularValue=1000*DBL_EPSILON;;
       if(Options.MinimalPoleWeigth!=ValueNotSet) return luaL_error(L, "Error in ChangeType Method \" %s \" Does not suport MinimalPoleWeigth for conversion to And\n",Options.Method);
@@ -294,7 +306,7 @@ static int LuaChangeTypeResponseFunction(lua_State *L)
   }
   else if((strcmp(convert, "NaturalImpurityOrbital")==0)||(strcmp(convert, "Nat")==0))
   {
-    if(strcmp(Options.Method, "Default")==0)
+    if((strcmp(Options.Method, "Default")==0)||PolesToChainMethod)
     {
       if(Options.SingularValue==ValueNotSet) Options.SingularValue=1000*DBL_EPSILON;;
       if(Options.MinimalPoleWeigth!=ValueNotSet) return luaL_error(L, "Error in ChangeType Method \" %s \" Does not suport MinimalPoleWeigth\n",Options.Method);
@@ -307,7 +319,7 @@ static int LuaChangeTypeResponseFunction(lua_State *L)
   }
   else if((strcmp(convert, "DoubleTri")==0)||(strcmp(convert, "DTri")==0))
   {
-    if(strcmp(Options.Method, "Default")==0)
+    if((strcmp(Options.Method, "Default")==0)||PolesToChainMethod)
     {
       if(Options.SingularValue==ValueNotSet) Options.SingularValue=1000*DBL_EPSILON;;
       if(Options.MinimalPoleWeigth!=ValueNotSet) return luaL_error(L, "Error in ChangeType Method \" %s \" Does not suport MinimalPoleWeigth\n",Options.Method);

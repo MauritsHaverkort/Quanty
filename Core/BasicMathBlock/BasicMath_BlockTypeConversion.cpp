@@ -804,6 +804,590 @@ uint32_t BlockListOfPolesToBlockTridiagonalMatrix(BlockListOfPoles const A, Bloc
   return 0;
 }
 
+/*  BlockListOfPolesToBlockTridiagonalMatrixRKPW gives what BlockListOfPolesToBlockTridiagonalMatrix
+ *  gives, the chain of a block list of poles, by the method of Rutishauser, Kahan, Pal and Walker
+ *  (Gragg and Harrod, Numer. Math. 44 (1984) 317) with blocks instead of numbers, instead of a
+ *  block Lanczos. It is ChangeType's Method "RKPW".
+ *
+ *  The poles are G(w) = sum_k W_k / (w - E_k). Write W_k = F_k^dag F_k, with F_k the r_k x p
+ *  matrix sqrt(lambda) U^dag of the eigenvalues lambda of W_k that are not zero (larger than
+ *  SingularValue times the largest). Then G = F^dag (w - H)^-1 F, with H the diagonal matrix of
+ *  the energies, each E_k r_k times, and F the column of the F_k. The chain is a unitary Q with
+ *  Q^dag F = (K ; 0) and J = Q^dag H Q block tri-diagonal: G = K^dag [(w - J)^-1]_11 K.
+ *
+ *  The poles are added one at a time, in the order of their energy, to the chain of the ones
+ *  before. A new pole puts r states with energy E and coupling F to the impurity in front of the
+ *  first block of the chain. An SVD of the coupling of these r states and the first block to the
+ *  impurity, (F ; K) = U (S ; 0) V^dag, rotates them into a new first block, with coupling
+ *  K = S V^dag, and the rest X, which has no coupling to the impurity but does couple to the
+ *  second block. X and the second block are then rotated in the same way into a new second block
+ *  and a new rest, and so on down the chain: the bulge chase of the scalar method, with an SVD of
+ *  a (r + p) x p matrix in place of a plane rotation. A singular value below SingularValue ends a
+ *  block there (deflation): the new blocks never grow down the chain, as in the block Lanczos.
+ *  A chain longer than NTriMax blocks is cut while chasing; its first NTriMax blocks are exact.
+ *
+ *  Time N_poles x N_blocks x p^3, memory N_blocks x p^2: no re-orthogonalisation and no basis of
+ *  the Krylov space. All operations are unitary, so the method is stable. The chain spans the
+ *  same blocks as that of the block Lanczos, and RKPWHermitianGauge puts it in the gauge of the
+ *  Lanczos, with Hermitian couplings, so that without deflation the two chains are the same
+ *  coefficient by coefficient. Its length follows the rank of the weights, so poles of low rank
+ *  do not leave the ghost pairs of the Lanczos (TODO.md).
+ *
+ *  Everything is done in complex numbers; for a real A they stay real (LAPACK's Householder
+ *  steps on real numbers give real numbers) and the real parts are returned.
+ */
+typedef struct
+{
+  double E;
+  uint32_t k;
+} RKPWPoleType;
+
+static int RKPWComparePoles(const void *x, const void *y)
+{
+  double ex = ((RKPWPoleType const*)x)->E, ey = ((RKPWPoleType const*)y)->E;
+  return (ex < ey) ? -1 : ((ex > ey) ? 1 : 0);
+}
+
+/*  grow an array of Complex16 to at least n elements */
+static uint32_t RKPWReserve(Complex16 **x, size_t *cap, size_t n)
+{
+  if(n <= *cap) return 0;
+  *cap = Max(n, 2 * (*cap));
+  *x = (Complex16*)realloc(*x, (*cap) * sizeof(Complex16));
+  if(*x == NULL)
+  {
+    printf("realloc failed in BlockListOfPolesToBlockTridiagonalMatrixRKPW\n");
+    fflush(stdout);
+    return 1;
+  }
+  return 0;
+}
+
+/*  The gauge of the RKPW chain, that of the block Lanczos. The chase leaves each block in the
+ *  basis of its SVD: the coupling of block j to block j-1 (or of block 0 to the impurity) is
+ *  S V^dag, its states sorted by coupling strength and, within singular values that are equal,
+ *  rotated arbitrarily. The block Lanczos takes as block j the Loewdin orthonormalised images of
+ *  the states of block j-1, which makes the coupling C = J(j, j-1) Hermitian and positive
+ *  definite: state m of block j belongs to state m of block j-1, the largest couplings are on
+ *  the diagonal, and orbitals that are related by symmetry are treated in the same way (for a G
+ *  that is block diagonal, every block of the chain is). Here each block j, from the first down,
+ *  is rotated by the unitary V of the polar decomposition C = V P = (L R^dag)(R S R^dag), after
+ *  block j-1 has been, so that C becomes P. P and V are unique when C is not singular, so
+ *  without deflation this is the chain of the block Lanczos.
+ *
+ *  When block j is smaller than block j-1 (deflation), C is t_j x t_{j-1} and has no polar form.
+ *  Then t_j states of block j-1 are kept, as the Lanczos keeps them: one at a time the state of
+ *  smallest leverage, the norm of its column in the right singular vectors of C, is dropped,
+ *  and the square part of C on the states that are kept is made Hermitian and positive. The
+ *  Lanczos makes the polar factor of its Loewdin images Hermitian instead, which is not the
+ *  same; neither is unique when states of equal leverage compete for a place.
+ *
+ *  Ach[j] is t_j x t_j, Bch[j-1] = J(j, j-1) is t_j x t_{j-1} and K = J(0, impurity) is t_0 x p,
+ *  all row major with p columns.
+ */
+static uint32_t RKPWHermitianGauge(Complex16 *const Ach, Complex16 *const Bch, Complex16 *const K, uint32_t const *const tsz, uint32_t const n, uint32_t const p)
+{
+  uint32_t j, a, b, m, tj, tprev, ns, drop;
+  uint32_t LWORK = 8 * p + 64;
+  int INFO;
+  double lev, levmin;
+  size_t const pp = (size_t)p * p;
+  char const *charA = "A";
+  char const *charN = "N";
+  Complex16 z, u, w;
+  Complex16 *C;
+  Complex16 *Cs = (Complex16*)malloc(pp * sizeof(Complex16));
+  Complex16 *Lm = (Complex16*)malloc(pp * sizeof(Complex16));
+  Complex16 *VT = (Complex16*)malloc(pp * sizeof(Complex16));
+  Complex16 *V = (Complex16*)malloc(pp * sizeof(Complex16));
+  Complex16 *T = (Complex16*)malloc(pp * sizeof(Complex16));
+  Complex16 *WORK = (Complex16*)malloc(LWORK * sizeof(Complex16));
+  double *Sv = (double*)malloc((p + 1) * sizeof(double));
+  double *RWORK = (double*)malloc((5 * p + 5) * sizeof(double));
+  uint32_t *keep = (uint32_t*)malloc((p + 1) * sizeof(uint32_t));
+  if((Cs == NULL) || (Lm == NULL) || (VT == NULL) || (V == NULL) || (T == NULL) || (WORK == NULL) || (Sv == NULL) || (RWORK == NULL) || (keep == NULL))
+  {
+    printf("malloc failed in RKPWHermitianGauge\n");
+    fflush(stdout);
+    free(Cs); free(Lm); free(VT); free(V); free(T); free(WORK); free(Sv); free(RWORK); free(keep);
+    return 1;
+  }
+  for(j = 0; j < n; j++)
+  {
+    tj = tsz[j];
+    tprev = (j == 0) ? p : tsz[j - 1];
+    C = (j == 0) ? K : &Bch[(size_t)(j - 1) * pp];
+    /*  the states of block j-1 that are kept: drop the one of smallest leverage until t_j are left  */
+    ns = tprev;
+    for(a = 0; a < tprev; a++) keep[a] = a;
+    while(ns > tj)
+    {
+      for(a = 0; a < tj; a++) for(b = 0; b < ns; b++) Cs[a + b * tj] = C[a * p + keep[b]];
+      zgesvd(charN, charA, &tj, &ns, Cs, &tj, Sv, Lm, &tj, VT, &ns, WORK, &LWORK, RWORK, &INFO);
+      if(INFO != 0)
+      {
+        printf("zgesvd failed with INFO %d in RKPWHermitianGauge\n", INFO);
+        fflush(stdout);
+        free(Cs); free(Lm); free(VT); free(V); free(T); free(WORK); free(Sv); free(RWORK); free(keep);
+        return 1;
+      }
+      drop = 0;
+      levmin = DBL_MAX;
+      for(b = 0; b < ns; b++)
+      {
+        lev = 0;
+        for(m = 0; m < tj; m++) lev += VT[m + b * ns].Re * VT[m + b * ns].Re + VT[m + b * ns].Im * VT[m + b * ns].Im;
+        if(lev <= levmin) { levmin = lev; drop = b; }
+      }
+      for(b = drop; b + 1 < ns; b++) keep[b] = keep[b + 1];
+      ns--;
+    }
+    /*  the polar decomposition of the square part, Cs = L S VT: V = L VT  */
+    for(a = 0; a < tj; a++) for(b = 0; b < tj; b++) Cs[a + b * tj] = C[a * p + keep[b]];
+    zgesvd(charA, charA, &tj, &tj, Cs, &tj, Sv, Lm, &tj, VT, &tj, WORK, &LWORK, RWORK, &INFO);
+    if(INFO != 0)
+    {
+      printf("zgesvd failed with INFO %d in RKPWHermitianGauge\n", INFO);
+      fflush(stdout);
+      free(Cs); free(Lm); free(VT); free(V); free(T); free(WORK); free(Sv); free(RWORK); free(keep);
+      return 1;
+    }
+    for(a = 0; a < tj; a++)
+    {
+      for(b = 0; b < tj; b++)
+      {
+        z.Re = 0; z.Im = 0;
+        for(m = 0; m < tj; m++)
+        {
+          u = Lm[a + m * tj];
+          w = VT[m + b * tj];
+          z.Re += u.Re * w.Re - u.Im * w.Im;
+          z.Im += u.Re * w.Im + u.Im * w.Re;
+        }
+        V[a * p + b] = z;
+      }
+    }
+    /*  C <- V^dag C  */
+    for(a = 0; a < tj; a++)
+    {
+      for(b = 0; b < tprev; b++)
+      {
+        z.Re = 0; z.Im = 0;
+        for(m = 0; m < tj; m++)
+        {
+          u = V[m * p + a];
+          w = C[m * p + b];
+          z.Re += u.Re * w.Re + u.Im * w.Im;
+          z.Im += u.Re * w.Im - u.Im * w.Re;
+        }
+        T[a * p + b] = z;
+      }
+    }
+    for(a = 0; a < tj; a++) for(b = 0; b < tprev; b++) C[a * p + b] = T[a * p + b];
+    /*  Ach[j] <- V^dag Ach[j] V  */
+    C = &Ach[(size_t)j * pp];
+    for(a = 0; a < tj; a++)
+    {
+      for(b = 0; b < tj; b++)
+      {
+        z.Re = 0; z.Im = 0;
+        for(m = 0; m < tj; m++)
+        {
+          u = C[a * p + m];
+          w = V[m * p + b];
+          z.Re += u.Re * w.Re - u.Im * w.Im;
+          z.Im += u.Re * w.Im + u.Im * w.Re;
+        }
+        T[a * p + b] = z;
+      }
+    }
+    for(a = 0; a < tj; a++)
+    {
+      for(b = 0; b < tj; b++)
+      {
+        z.Re = 0; z.Im = 0;
+        for(m = 0; m < tj; m++)
+        {
+          u = V[m * p + a];
+          w = T[m * p + b];
+          z.Re += u.Re * w.Re + u.Im * w.Im;
+          z.Im += u.Re * w.Im - u.Im * w.Re;
+        }
+        C[a * p + b] = z;
+      }
+    }
+    /*  Bch[j] = J(j+1, j) <- J(j+1, j) V  */
+    if(j + 1 < n)
+    {
+      C = &Bch[(size_t)j * pp];
+      for(a = 0; a < tsz[j + 1]; a++)
+      {
+        for(b = 0; b < tj; b++)
+        {
+          z.Re = 0; z.Im = 0;
+          for(m = 0; m < tj; m++)
+          {
+            u = C[a * p + m];
+            w = V[m * p + b];
+            z.Re += u.Re * w.Re - u.Im * w.Im;
+            z.Im += u.Re * w.Im + u.Im * w.Re;
+          }
+          T[a * p + b] = z;
+        }
+      }
+      for(a = 0; a < tsz[j + 1]; a++) for(b = 0; b < tj; b++) C[a * p + b] = T[a * p + b];
+    }
+  }
+  free(Cs); free(Lm); free(VT); free(V); free(T); free(WORK); free(Sv); free(RWORK); free(keep);
+  return 0;
+}
+
+uint32_t BlockListOfPolesToBlockTridiagonalMatrixRKPW(BlockListOfPoles const A, BlockTriDiagonalMatrixType *const B, double const SingularValue, uint32_t const NTriMax)
+{
+  uint32_t const p = A.BlockSize;
+  uint32_t const pp = p * p;
+  uint32_t const NMax = (NTriMax < 1) ? 1 : NTriMax;
+  uint32_t i, j, k, a, b, m, s, r, n, nold, nnew, y, y2, c, t, x, NPoles, NBlockCap, sizeDn, sizeDn2, nsv;
+  int INFO;
+  uint32_t LWORK;
+  char const *charV = "V";
+  char const *charL = "L";
+  char const *charA = "A";
+  bool done;
+  double lmax;
+  double *lambda = NULL, *S = NULL, *RWORK = NULL;
+  RKPWPoleType *Order = NULL;
+  Complex16 z, u;
+  Complex16 *Wsum = NULL, *Wcm = NULL, *F = NULL, *WORK = NULL;
+  Complex16 *Ach = NULL, *Bch = NULL, *K = NULL;   /* the chain: diagonal blocks, J(j+1,j), coupling of block 1 to the impurity */
+  uint32_t *tsz = NULL;                             /* the sizes of the blocks */
+  Complex16 *Hy = NULL, *Cc = NULL, *Dn = NULL, *U = NULL, *VT = NULL, *T1 = NULL, *Hp = NULL, *Dnp = NULL, *Hy2 = NULL, *Cc2 = NULL, *Dn2 = NULL;
+  size_t capHy = 0, capCc = 0, capDn = 0, capU = 0, capVT = 0, capT1 = 0, capHp = 0, capDnp = 0, capHy2 = 0, capCc2 = 0, capDn2 = 0, capWORK = 0;
+
+  B->BlockSize = p;
+  B->QComplex = A.QComplex;
+  B->mu = A.mu;
+  strncpy(B->Name, "Matrix", MAXStrLength);
+
+  /*  the poles in the order of their energy, those at the same energy added up  */
+  Order = (RKPWPoleType*)malloc((A.N + 1) * sizeof(RKPWPoleType));
+  Wsum = (Complex16*)calloc(pp, sizeof(Complex16));
+  Wcm = (Complex16*)calloc(pp, sizeof(Complex16));
+  F = (Complex16*)calloc(pp, sizeof(Complex16));
+  lambda = (double*)calloc(p, sizeof(double));
+  RWORK = (double*)calloc(Max(1, 5 * 2 * p + 3 * p), sizeof(double));
+  S = (double*)calloc(2 * p + 1, sizeof(double));
+  NBlockCap = 16;
+  Ach = (Complex16*)calloc((size_t)NBlockCap * pp, sizeof(Complex16));
+  Bch = (Complex16*)calloc((size_t)NBlockCap * pp, sizeof(Complex16));
+  K = (Complex16*)calloc(pp, sizeof(Complex16));
+  tsz = (uint32_t*)calloc(NBlockCap, sizeof(uint32_t));
+  if((Order == NULL) || (Wsum == NULL) || (Wcm == NULL) || (F == NULL) || (lambda == NULL) || (RWORK == NULL) || (S == NULL) || (Ach == NULL) || (Bch == NULL) || (K == NULL) || (tsz == NULL))
+  {
+    printf("malloc failed in BlockListOfPolesToBlockTridiagonalMatrixRKPW\n");
+    fflush(stdout);
+    free(Order); free(Wsum); free(Wcm); free(F); free(lambda); free(RWORK); free(S); free(Ach); free(Bch); free(K); free(tsz);
+    return 1;
+  }
+  for(k = 0; k < A.N; k++)
+  {
+    Order[k].E = A.QComplex ? A.V[(size_t)k * (1 + pp)].Re : A.VRe[(size_t)k * (1 + pp)];
+    Order[k].k = k;
+  }
+  qsort(Order, A.N, sizeof(RKPWPoleType), RKPWComparePoles);
+
+  n = 0;
+  NPoles = 0;
+  for(k = 0; k < A.N; k++)
+  {
+    /*  add up the weights of the poles at this energy  */
+    for(i = 0; i < pp; i++)
+    {
+      size_t pos = (size_t)Order[k].k * (1 + pp) + 1 + i;
+      if(A.QComplex) { Wsum[i].Re += A.V[pos].Re; Wsum[i].Im += A.V[pos].Im; }
+      else           { Wsum[i].Re += A.VRe[pos]; }
+    }
+    if((k + 1 < A.N) && (Order[k + 1].E == Order[k].E)) continue;
+    /*  W = U lambda U^dag, with U in the columns of Wcm (column major), and F = sqrt(lambda) U^dag
+     *  for the eigenvalues that are not zero: G_ij = sum_a F(a,i)^* F(a,j) / (w - E)  */
+    for(i = 0; i < p; i++) for(j = 0; j < p; j++) Wcm[i + j * p] = Wsum[i * p + j];
+    LWORK = 64 * p;
+    if(RKPWReserve(&WORK, &capWORK, LWORK)) return 1;
+    zheev(charV, charL, &p, Wcm, &p, lambda, WORK, &LWORK, RWORK, &INFO);
+    if(INFO != 0)
+    {
+      printf("zheev failed with INFO %d in BlockListOfPolesToBlockTridiagonalMatrixRKPW\n", INFO);
+      fflush(stdout);
+      return 1;
+    }
+    for(i = 0; i < pp; i++) { Wsum[i].Re = 0; Wsum[i].Im = 0; }
+    lmax = lambda[p - 1];
+    r = 0;
+    for(a = p; a-- > 0; )
+    {
+      if((lambda[a] <= 0) || (lambda[a] <= SingularValue * lmax)) break;
+      for(j = 0; j < p; j++)
+      {
+        F[r * p + j].Re =  sqrt(lambda[a]) * Wcm[j + a * p].Re;
+        F[r * p + j].Im = -sqrt(lambda[a]) * Wcm[j + a * p].Im;
+      }
+      r++;
+    }
+    if(r == 0) continue;
+    NPoles++;
+
+    /*  Y: the r new states and the first block, its Hamiltonian Hy, its coupling Cc to the
+     *  impurity (column major, y x c) and the coupling Dn of the second block to it (row major)  */
+    nold = n;
+    y = r + ((nold > 0) ? tsz[0] : 0);
+    c = p;
+    if(RKPWReserve(&Hy, &capHy, (size_t)y * y) || RKPWReserve(&Cc, &capCc, (size_t)y * c)) return 1;
+    for(a = 0; a < y * y; a++) { Hy[a].Re = 0; Hy[a].Im = 0; }
+    for(a = 0; a < r; a++) Hy[a * y + a].Re = Order[k].E;
+    for(a = 0; a < y - r; a++) for(b = 0; b < y - r; b++) Hy[(r + a) * y + r + b] = Ach[a * p + b];
+    for(a = 0; a < r; a++) for(i = 0; i < c; i++) Cc[a + i * y] = F[a * p + i];
+    for(a = 0; a < y - r; a++) for(i = 0; i < c; i++) Cc[r + a + i * y] = K[a * p + i];
+    sizeDn = 0;
+    if(nold > 1)
+    {
+      sizeDn = tsz[1];
+      if(RKPWReserve(&Dn, &capDn, (size_t)sizeDn * y)) return 1;
+      for(s = 0; s < sizeDn; s++)
+      {
+        for(a = 0; a < r; a++) { Dn[s * y + a].Re = 0; Dn[s * y + a].Im = 0; }
+        for(a = 0; a < y - r; a++) Dn[s * y + r + a] = Bch[s * p + a];
+      }
+    }
+
+    nnew = 0;
+    done = false;
+    for(j = 0; !done; j++)
+    {
+      /*  Cc = U (S ; 0) VT: the first t columns of U are the new block j, its coupling to the block
+       *  before (or the impurity) is S VT  */
+      if(RKPWReserve(&U, &capU, (size_t)y * y) || RKPWReserve(&VT, &capVT, (size_t)c * c)) return 1;
+      LWORK = 4 * (y + c) + 64;
+      if(RKPWReserve(&WORK, &capWORK, LWORK)) return 1;
+      if(5 * Min(y, c) > 5 * 2 * p + 3 * p)
+      {
+        RWORK = (double*)realloc(RWORK, 5 * Min(y, c) * sizeof(double));
+        S = (double*)realloc(S, (Min(y, c) + 1) * sizeof(double));
+      }
+      zgesvd(charA, charA, &y, &c, Cc, &y, S, U, &y, VT, &c, WORK, &LWORK, RWORK, &INFO);
+      if(INFO != 0)
+      {
+        printf("zgesvd failed with INFO %d in BlockListOfPolesToBlockTridiagonalMatrixRKPW\n", INFO);
+        fflush(stdout);
+        return 1;
+      }
+      nsv = Min(y, c);
+      t = 0;
+      while((t < nsv) && (S[t] > SingularValue)) t++;
+      if(t == 0)
+      {
+        /*  Y has no coupling to the chain before it: it and what follows are not seen  */
+        nnew = j;
+        break;
+      }
+      /*  Hp = U^dag Hy U and Dnp = Dn U  */
+      if(RKPWReserve(&T1, &capT1, (size_t)y * y) || RKPWReserve(&Hp, &capHp, (size_t)y * y)) return 1;
+      for(a = 0; a < y; a++)
+      {
+        for(b = 0; b < y; b++)
+        {
+          z.Re = 0; z.Im = 0;
+          for(m = 0; m < y; m++)
+          {
+            u = U[m + b * y];
+            z.Re += Hy[a * y + m].Re * u.Re - Hy[a * y + m].Im * u.Im;
+            z.Im += Hy[a * y + m].Re * u.Im + Hy[a * y + m].Im * u.Re;
+          }
+          T1[a * y + b] = z;
+        }
+      }
+      for(a = 0; a < y; a++)
+      {
+        for(b = 0; b < y; b++)
+        {
+          z.Re = 0; z.Im = 0;
+          for(m = 0; m < y; m++)
+          {
+            u = U[m + a * y];
+            z.Re += u.Re * T1[m * y + b].Re + u.Im * T1[m * y + b].Im;
+            z.Im += u.Re * T1[m * y + b].Im - u.Im * T1[m * y + b].Re;
+          }
+          Hp[a * y + b] = z;
+        }
+      }
+      if(sizeDn > 0)
+      {
+        if(RKPWReserve(&Dnp, &capDnp, (size_t)sizeDn * y)) return 1;
+        for(s = 0; s < sizeDn; s++)
+        {
+          for(b = 0; b < y; b++)
+          {
+            z.Re = 0; z.Im = 0;
+            for(m = 0; m < y; m++)
+            {
+              u = U[m + b * y];
+              z.Re += Dn[s * y + m].Re * u.Re - Dn[s * y + m].Im * u.Im;
+              z.Im += Dn[s * y + m].Re * u.Im + Dn[s * y + m].Im * u.Re;
+            }
+            Dnp[s * y + b] = z;
+          }
+        }
+      }
+      /*  the new block j: its diagonal block and its coupling to block j-1 (or the impurity).
+       *  The old blocks j+1 and further, still needed below, are not touched.  */
+      if(j >= NBlockCap)
+      {
+        NBlockCap *= 2;
+        Ach = (Complex16*)realloc(Ach, (size_t)NBlockCap * pp * sizeof(Complex16));
+        Bch = (Complex16*)realloc(Bch, (size_t)NBlockCap * pp * sizeof(Complex16));
+        tsz = (uint32_t*)realloc(tsz, NBlockCap * sizeof(uint32_t));
+        if((Ach == NULL) || (Bch == NULL) || (tsz == NULL))
+        {
+          printf("realloc failed in BlockListOfPolesToBlockTridiagonalMatrixRKPW\n");
+          fflush(stdout);
+          return 1;
+        }
+      }
+      /*  the old block j+1 is read from Ach, Bch and tsz below, before step j+1 overwrites it; copy
+       *  what is needed now  */
+      x = y - t;
+      y2 = 0;
+      sizeDn2 = 0;
+      if((j + 1 < NMax) && (j + 1 < nold))
+      {
+        s = tsz[j + 1];
+        y2 = x + s;
+        if(RKPWReserve(&Hy2, &capHy2, (size_t)y2 * y2) || RKPWReserve(&Cc2, &capCc2, (size_t)y2 * t)) return 1;
+        for(a = 0; a < x; a++)
+        {
+          for(b = 0; b < x; b++) Hy2[a * y2 + b] = Hp[(t + a) * y + t + b];
+          for(m = 0; m < s; m++)
+          {
+            z = Dnp[m * y + t + a];
+            Hy2[(x + m) * y2 + a] = z;
+            z.Im = -z.Im;
+            Hy2[a * y2 + x + m] = z;
+          }
+          for(b = 0; b < t; b++) Cc2[a + b * y2] = Hp[(t + a) * y + b];
+        }
+        for(m = 0; m < s; m++)
+        {
+          for(b = 0; b < s; b++) Hy2[(x + m) * y2 + x + b] = Ach[(size_t)(j + 1) * pp + m * p + b];
+          for(b = 0; b < t; b++) Cc2[x + m + b * y2] = Dnp[m * y + b];
+        }
+        if(j + 2 < nold)
+        {
+          sizeDn2 = tsz[j + 2];
+          if(RKPWReserve(&Dn2, &capDn2, (size_t)sizeDn2 * y2)) return 1;
+          for(m = 0; m < sizeDn2; m++)
+          {
+            for(a = 0; a < x; a++) { Dn2[m * y2 + a].Re = 0; Dn2[m * y2 + a].Im = 0; }
+            for(b = 0; b < s; b++) Dn2[m * y2 + x + b] = Bch[(size_t)(j + 1) * pp + m * p + b];
+          }
+        }
+      }
+      else if((j + 1 < NMax) && (x > 0))
+      {
+        y2 = x;
+        if(RKPWReserve(&Hy2, &capHy2, (size_t)y2 * y2) || RKPWReserve(&Cc2, &capCc2, (size_t)y2 * t)) return 1;
+        for(a = 0; a < x; a++)
+        {
+          for(b = 0; b < x; b++) Hy2[a * y2 + b] = Hp[(t + a) * y + t + b];
+          for(b = 0; b < t; b++) Cc2[a + b * y2] = Hp[(t + a) * y + b];
+        }
+      }
+      /*  now write block j  */
+      for(a = 0; a < pp; a++) { Ach[(size_t)j * pp + a].Re = 0; Ach[(size_t)j * pp + a].Im = 0; }
+      for(a = 0; a < t; a++) for(b = 0; b < t; b++) Ach[(size_t)j * pp + a * p + b] = Hp[a * y + b];
+      if(j == 0)
+      {
+        for(a = 0; a < pp; a++) { K[a].Re = 0; K[a].Im = 0; }
+        for(a = 0; a < t; a++) for(i = 0; i < c; i++) { K[a * p + i].Re = S[a] * VT[a + i * c].Re; K[a * p + i].Im = S[a] * VT[a + i * c].Im; }
+      }
+      else
+      {
+        for(a = 0; a < pp; a++) { Bch[(size_t)(j - 1) * pp + a].Re = 0; Bch[(size_t)(j - 1) * pp + a].Im = 0; }
+        for(a = 0; a < t; a++) for(i = 0; i < c; i++) { Bch[(size_t)(j - 1) * pp + a * p + i].Re = S[a] * VT[a + i * c].Re; Bch[(size_t)(j - 1) * pp + a * p + i].Im = S[a] * VT[a + i * c].Im; }
+      }
+      tsz[j] = t;
+      if(y2 == 0)
+      {
+        /*  the end of the chain, or the ceiling NTriMax  */
+        nnew = j + 1;
+        done = true;
+        continue;
+      }
+      /*  the next step: swap Y and Y2  */
+      { Complex16 *tmp = Hy; Hy = Hy2; Hy2 = tmp; size_t ct = capHy; capHy = capHy2; capHy2 = ct; }
+      { Complex16 *tmp = Cc; Cc = Cc2; Cc2 = tmp; size_t ct = capCc; capCc = capCc2; capCc2 = ct; }
+      { Complex16 *tmp = Dn; Dn = Dn2; Dn2 = tmp; size_t ct = capDn; capDn = capDn2; capDn2 = ct; }
+      sizeDn = sizeDn2;
+      y = y2;
+      c = t;
+    }
+    n = nnew;
+  }
+  if(RKPWHermitianGauge(Ach, Bch, K, tsz, n, p)) return 1;
+
+  /*  the chain in the storage of BlockTriDiagonalMatrixType: a[k] row major, b[k] the block
+   *  (k, k+1) above the diagonal, b[0] with G = a0 + b0^* [(w - J)^-1]_11 b0^T, so b0 = K^T  */
+  B->N = n;
+  if(InitBlockTridiagonalMatrix(B))
+  {
+    printf("InitBlockTridiagonalMatrix failed in BlockListOfPolesToBlockTridiagonalMatrixRKPW\n");
+    fflush(stdout);
+    return 1;
+  }
+  for(k = 1; k <= n; k++) B->BlockSizeList[k] = tsz[k - 1];
+  for(i = 0; i < p; i++)
+  {
+    for(j = 0; j < p; j++)
+    {
+      size_t q = (size_t)i * p + j;
+      Complex16 a0, b0;
+      if(A.QComplex) a0 = A.a0[q]; else { a0.Re = A.a0Re[q]; a0.Im = 0; }
+      b0.Re = 0; b0.Im = 0;
+      if(n > 0) b0 = K[j * p + i];
+      if(B->QComplex) { B->a[q] = a0; B->b[q] = b0; }
+      else            { B->aRe[q] = a0.Re; B->bRe[q] = b0.Re; }
+    }
+  }
+  for(k = 1; k <= n; k++)
+  {
+    for(i = 0; i < p; i++)
+    {
+      for(j = 0; j < p; j++)
+      {
+        size_t q = (size_t)k * pp + i * p + j;
+        z = Ach[(size_t)(k - 1) * pp + i * p + j];
+        if(B->QComplex) B->a[q] = z; else B->aRe[q] = z.Re;
+        if(k < n)
+        {
+          z = Bch[(size_t)(k - 1) * pp + j * p + i];
+          z.Im = -z.Im;
+          if(B->QComplex) B->b[q] = z; else B->bRe[q] = z.Re;
+        }
+      }
+    }
+  }
+  free(Order); free(Wsum); free(Wcm); free(F); free(lambda); free(RWORK); free(S); free(WORK);
+  free(Ach); free(Bch); free(K); free(tsz);
+  free(Hy); free(Cc); free(Dn); free(U); free(VT); free(T1); free(Hp); free(Dnp); free(Hy2); free(Cc2); free(Dn2);
+  return 0;
+}
+
+/*  The chain of a block list of poles by Method: the block Lanczos (RKPW false, the default) or
+ *  BlockListOfPolesToBlockTridiagonalMatrixRKPW (RKPW true).  */
+uint32_t BlockListOfPolesToBlockTridiagonalMatrix(BlockListOfPoles const A, BlockTriDiagonalMatrixType *const B, int const NBlockMax, double const SingularValue, uint32_t const NTriMax, bool const RKPW)
+{
+  if(RKPW) return BlockListOfPolesToBlockTridiagonalMatrixRKPW(A, B, SingularValue, NTriMax);
+  return BlockListOfPolesToBlockTridiagonalMatrix(A, B, NBlockMax, SingularValue, NTriMax);
+}
+
 /*  on entry A contains the Green's function in a BlockListOfPoles format.
  *  on excit B contains the Green's function in a BlockTridiagonal format. (note that a0 and b0 are aditional prefactors)
  *  The returned matrix is always of the dimension NBLockMax by A.BlockSize, if couplings are small (SingularValue) they are set to zero.
@@ -892,10 +1476,16 @@ uint32_t BlockListOfPolesToBlockTridiagonalMatrixReduceDimension(BlockListOfPole
  */
 uint32_t BlockListOfPolesToBlockDoubleTriDiagonalMatrix(BlockListOfPoles const *A, BlockDoubleTriDiagonalMatrixType * const B, double const kbT, double const SingularValue, double const MinimalPoleDistance)
 {
+  return BlockListOfPolesToBlockDoubleTriDiagonalMatrix(A, B, kbT, SingularValue, MinimalPoleDistance, false);
+}
+
+/*  RKPW chooses the chain of the poles, see BlockListOfPolesToBlockTridiagonalMatrixRKPW  */
+uint32_t BlockListOfPolesToBlockDoubleTriDiagonalMatrix(BlockListOfPoles const *A, BlockDoubleTriDiagonalMatrixType * const B, double const kbT, double const SingularValue, double const MinimalPoleDistance, bool const RKPW)
+{
   BlockAndersonMatrixType AAnd;
   /*  the +1 mirrors the l -> a cell of ConvertBlockMatrix, which carries a TODO saying
    *  it should not be needed */
-  if (BlockListOfPolesToBlockAndersonMatrix(*A, &AAnd, A->N + 1, SingularValue))
+  if (BlockListOfPolesToBlockAndersonMatrix(*A, &AAnd, A->N + 1, SingularValue, RKPW))
   {
     printf("BlockListOfPolesToBlockAndersonMatrix failed in BlockListOfPolesToBlockDoubleTriDiagonalMatrix\n");
     fflush(stdout);
@@ -926,6 +1516,13 @@ uint32_t BlockListOfPolesToBlockNaturalImpurityOrbitalMatrix(BlockListOfPoles co
  *  afterwards and so comes out right for the chains that are kept.
  */
 uint32_t BlockListOfPolesToBlockNaturalImpurityOrbitalMatrix(BlockListOfPoles const *A, BlockNaturalImpurityOrbitalMatrixType * const B, double const kbT, double const SingularValue, uint32_t const NBlockMaxVal, uint32_t const NBlockMaxCon, uint32_t const NTriMaxVal, uint32_t const NTriMaxCon)
+{
+  return BlockListOfPolesToBlockNaturalImpurityOrbitalMatrix(A, B, kbT, SingularValue, NBlockMaxVal, NBlockMaxCon, NTriMaxVal, NTriMaxCon, false);
+}
+
+/*  RKPW chooses the chains of the two halves of the poles, see
+ *  BlockListOfPolesToBlockTridiagonalMatrixRKPW  */
+uint32_t BlockListOfPolesToBlockNaturalImpurityOrbitalMatrix(BlockListOfPoles const *A, BlockNaturalImpurityOrbitalMatrixType * const B, double const kbT, double const SingularValue, uint32_t const NBlockMaxVal, uint32_t const NBlockMaxCon, uint32_t const NTriMaxVal, uint32_t const NTriMaxCon, bool const RKPW)
 {
   BlockListOfPoles Acon, Aval;
   B->mu=A->mu;
@@ -963,8 +1560,8 @@ uint32_t BlockListOfPolesToBlockNaturalImpurityOrbitalMatrix(BlockListOfPoles co
   {
     memset(Aval.a0Re, 0, Aval.BlockSize*Aval.BlockSize*sizeof(double));
   }
-  BlockListOfPolesToBlockTridiagonalMatrix(Acon, &(B->con), NBlockMaxCon, SingularValue, NTriMaxCon);
-  BlockListOfPolesToBlockTridiagonalMatrix(Aval, &(B->val), NBlockMaxVal, SingularValue, NTriMaxVal);
+  BlockListOfPolesToBlockTridiagonalMatrix(Acon, &(B->con), NBlockMaxCon, SingularValue, NTriMaxCon, RKPW);
+  BlockListOfPolesToBlockTridiagonalMatrix(Aval, &(B->val), NBlockMaxVal, SingularValue, NTriMaxVal, RKPW);
   SetTMTFromValandConInBlockNaturalImpurityOrbitalMatrixType(B);
   return 0;
 }
@@ -1021,6 +1618,12 @@ uint32_t BlockListOfPolesToBlockNaturalImpurityOrbitalMatrixReduceDimension(Bloc
  */
 uint32_t BlockListOfPolesToBlockAndersonMatrix(BlockListOfPoles const A, BlockAndersonMatrixType *const B, int const NBlockMax, double const SingularValue)
 {
+  return BlockListOfPolesToBlockAndersonMatrix(A, B, NBlockMax, SingularValue, false);
+}
+
+/*  RKPW chooses the chain of the poles, see BlockListOfPolesToBlockTridiagonalMatrixRKPW  */
+uint32_t BlockListOfPolesToBlockAndersonMatrix(BlockListOfPoles const A, BlockAndersonMatrixType *const B, int const NBlockMax, double const SingularValue, bool const RKPW)
+{
   if(A.N==0)
   {
     B->N=0;
@@ -1047,7 +1650,7 @@ uint32_t BlockListOfPolesToBlockAndersonMatrix(BlockListOfPoles const A, BlockAn
   BlockTriDiagonalMatrixType ATri;
   /*  this used to hard code 1000*DBL_EPSILON and ignore its own SingularValue, so the
    *  option reached the function and stopped there */
-  if(BlockListOfPolesToBlockTridiagonalMatrix(A, &ATri, NBlockMax, SingularValue))
+  if(BlockListOfPolesToBlockTridiagonalMatrix(A, &ATri, NBlockMax, SingularValue, NTriMaxNoLimit, RKPW))
   {
     printf("BlockListOfPolesToBlockTridiagonalMatrix failed in BlockListOfPolesToBlockAndersonMatrix\n");
     return 1;
@@ -3868,12 +4471,22 @@ uint32_t BlockNaturalImpurityOrbitalMatrixToSpectraWithBroadening(double GroundS
     SpectrumAllocate(G[0], &(G[i]));
   }
 
+  /*  G = a0 + Gval + Gcon; the a0 used to be left out here, though not in
+   *  BlockNaturalImpurityOrbitalMatrixToSpectra below  */
   for(i=0;i<A->BlockSize*A->BlockSize;i++)
   {
     for(j=0;j<=N;j++)
     {
-      G[i].Re[j] = Gval[i].Re[j] + Gcon[i].Re[j];
-      G[i].Im[j] = Gval[i].Im[j] + Gcon[i].Im[j];
+      if(A->a0.QComplex==0)
+      {
+        G[i].Re[j] = Gval[i].Re[j] + Gcon[i].Re[j] + A->a0.VRe[i];
+        G[i].Im[j] = Gval[i].Im[j] + Gcon[i].Im[j];
+      }
+      else
+      {
+        G[i].Re[j] = Gval[i].Re[j] + Gcon[i].Re[j] + A->a0.V[i].Re;
+        G[i].Im[j] = Gval[i].Im[j] + Gcon[i].Im[j] + A->a0.V[i].Im;
+      }
     }
   }
 
@@ -6880,14 +7493,357 @@ uint32_t DiagonalMatrixBlockTridiagonalize(double const *A, CompactMatrixType *p
   return DiagonalMatrixBlockTridiagonalize(A, psi, T, ABlock, NBlock, SingularValue, NTriMaxNoLimit);
 }
 
+/*  The block Lanczos of DiagonalMatrixBlockTridiagonalize, for the diagonal matrix with
+ *  E[0..D-1] on its diagonal (D = vec->Nj) and the rows of vec as starting block. It is
+ *  CompactMatrixBlockBandDiagonalize with NOrtho = D, ReOrthogonalize = true and
+ *  ReturnT = true, step by step: the same SVD that deflates a block, the same Gram-Schmidt
+ *  within a block, and the same a, b and b0. On exit vec holds T, the Krylov blocks as
+ *  rows. What differs is how the work is done:
+ *
+ *    - v . A is a scaling of the columns of v, p D operations, not a product with a dense
+ *      D x D matrix, whose D^2 numbers (200 Mb for D = 5000) are not needed either;
+ *    - the Krylov blocks are kept in one matrix Q, a row per vector, and a new block v is
+ *      orthogonalised against all of them at once: W = Q v^dag and v <- v - W^T Q, two
+ *      calls to gemm. This is done twice, classical Gram-Schmidt twice, which keeps the
+ *      vectors orthogonal to working precision (Giraud, Langou and Rozloznik, Comput.
+ *      Math. Appl. 50 (2005) 1069: "twice is enough").
+ *
+ *  CompactMatrixBlockBandDiagonalize orthogonalises one earlier block at a time with two
+ *  small gemm calls, twice in its NOrtho loop and twice more in its ReOrthogonalize loop,
+ *  which with NOrtho = D both run over all earlier blocks: four passes where two suffice,
+ *  in 8 i small calls at step i. For G0 of Ti 3d in SrTiO3, 1002 poles with a 5 x 5 block
+ *  (a chain of 838 blocks), that was 2.8 million calls and 7 minutes, 94% of it in the
+ *  orthogonalisation; here it is 33 seconds, now limited by reading Q four times per
+ *  step. The chain has the same length and G the same accuracy, 1e-14 against the poles
+ *  at Gamma 0.3 and 0.02, as with DiagonalMatrixBlockTridiagonalizeOld.
+ */
+static uint32_t DiagonalMatrixBlockLanczosReal(double const *E, CompactMatrixType *vec, BlockTriDiagonalMatrixType *const B, double const SingularValue, uint32_t const NTri, bool const ReturnT)
+{
+  uint32_t i, k, n, nm1, pass, NSingular, R, Rcap;
+  size_t x;
+  uint32_t const D = vec->Nj;
+  char const *charN="N";
+  char const *charT="T";
+  double one=1;
+  double minusone=-1;
+  double zero=0;
+  double *a, *b, *Q, *W, *Vi;
+  uint32_t *Start;     /* block j of the chain is rows Start[j] to Start[j+1]-1 of Q */
+  CompactMatrixType v; /* the newest block, a row per vector */
+  B->BlockSize=vec->Ni;
+  B->N=Min(D,NTri);
+  B->QComplex=0;
+  if(InitBlockTridiagonalMatrix(B)) return 1;
+  for(i=0;i<B->BlockSize;i++)
+  {
+    B->bRe[i+i*B->BlockSize]=0;
+  }
+  B->mu=0;
+  strncpy(B->Name, "Matrix", MAXStrLength);
+  a=B->aRe;
+  b=B->bRe;
+  Rcap=Max(1,Min(D,64*B->BlockSize));
+  Start=(uint32_t*)malloc((B->N+3)*sizeof(uint32_t));
+  Q=(double*)malloc((size_t)Rcap*D*sizeof(double));
+  W=(double*)malloc((size_t)Rcap*Max(1,B->BlockSize)*sizeof(double));
+  if((Start==NULL)||(Q==NULL)||(W==NULL))
+  {
+    printf("malloc failed in DiagonalMatrixBlockLanczosReal\n");
+    fflush(stdout);
+    free(Start); free(Q); free(W);
+    return 1;
+  }
+  // the first block: the starting block orthonormalised, b0 = vec . v^T
+  CompactMatrixCopy(*vec, &v);
+  CompactMatrixSVDOrthogonalizeRow(&v, SingularValue, true);
+  NSingular=vec->Ni-v.Ni;
+  if(NSingular!=0)
+  {
+    VerbosityPrintf(0x0001,"Reduce dimension from %u to %u in block %u\n",vec->Ni,v.Ni,0);
+    for(k=1;k<=B->N;k++) B->BlockSizeList[k]=v.Ni;
+  }
+  CompactMatrixGramSchmidtOrthogonalizeRow(&v, SingularValue, false);
+  dgemm(charT,charN,&v.Ni,&vec->Ni,&D,&one,v.VRe,&D,vec->VRe,&D,&zero,b,&B->BlockSize);
+  memcpy(Q, v.VRe, (size_t)v.Ni*D*sizeof(double));
+  Start[1]=0;
+  Start[2]=v.Ni;
+  R=v.Ni;
+  FreeCompactMatrix(&v);
+  for(i=1;i<=NTri;i++)
+  {
+    n=Start[i+1]-Start[i];
+    if(n==0)
+    {
+      B->N=i;
+      break;
+    }
+    Vi=&Q[(size_t)Start[i]*D];
+    // v = v[i] . A
+    v.Ni=n;
+    v.Nj=D;
+    v.QComplex=0;
+    if(InitCompactMatrix(&v))
+    {
+      printf("InitCompactMatrix failed in DiagonalMatrixBlockLanczosReal\n");
+      fflush(stdout);
+      free(Start); free(Q); free(W);
+      return 1;
+    }
+    for(k=0;k<n;k++)
+    {
+      for(x=0;x<D;x++) v.VRe[(size_t)k*D+x]=Vi[(size_t)k*D+x]*E[x];
+    }
+    a+=B->BlockSize*B->BlockSize;
+    dgemm(charT,charN,&v.Ni,&n,&D,&one,v.VRe,&D,Vi,&D,&zero,a,&B->BlockSize); // a = v[i] . v^T
+    if(i!=1)
+    {
+      b+=B->BlockSize*B->BlockSize;
+      nm1=Start[i]-Start[i-1];
+      dgemm(charT,charN,&v.Ni,&nm1,&D,&one,v.VRe,&D,&Q[(size_t)Start[i-1]*D],&D,&zero,b,&B->BlockSize); // b = v[i-1] . v^T
+    }
+    if(i==NTri)
+    {
+      FreeCompactMatrix(&v);
+      break;
+    }
+    NSingular=1;
+    while(NSingular!=0)
+    {
+      // orthogonalise v to all R rows of Q, twice: W = Q . v^T (R x n) and v <= v - W^T . Q
+      for(pass=0;pass<2;pass++)
+      {
+        dgemm(charT,charN,&R,&v.Ni,&D,&one,Q,&D,v.VRe,&D,&zero,W,&R);
+        dgemm(charN,charN,&D,&v.Ni,&R,&minusone,Q,&D,W,&R,&one,v.VRe,&D);
+      }
+      NSingular=v.Ni;
+      CompactMatrixSVDOrthogonalizeRow(&v, SingularValue, true);
+      NSingular-=v.Ni;
+      if(NSingular!=0)
+      {
+        VerbosityPrintf(0x0001,"Reduce dimension from %u to %u in block %u\n",n,v.Ni,i);
+        for(k=i+1;k<=B->N;k++) B->BlockSizeList[k]=v.Ni;
+        if(v.Ni==0) break;
+      }
+    }
+    if(v.Ni==0)
+    {
+      B->N=i;
+      FreeCompactMatrix(&v);
+      break;
+    }
+    CompactMatrixGramSchmidtOrthogonalizeRow(&v, SingularValue, false);
+    // append v to Q
+    if(R+v.Ni>Rcap)
+    {
+      Rcap=Max(2*Rcap,R+v.Ni);
+      Q=(double*)realloc(Q,(size_t)Rcap*D*sizeof(double));
+      W=(double*)realloc(W,(size_t)Rcap*B->BlockSize*sizeof(double));
+      if((Q==NULL)||(W==NULL))
+      {
+        printf("realloc failed in DiagonalMatrixBlockLanczosReal\n");
+        fflush(stdout);
+        return 1;
+      }
+    }
+    memcpy(&Q[(size_t)R*D], v.VRe, (size_t)v.Ni*D*sizeof(double));
+    R+=v.Ni;
+    Start[i+2]=R;
+    FreeCompactMatrix(&v);
+  }
+  if(ReturnT==true)
+  {
+    ResizeCompactMatrix(vec, R, D);
+    memcpy(vec->VRe, Q, (size_t)R*D*sizeof(double));
+  }
+  free(Start);
+  free(Q);
+  free(W);
+  return 0;
+}
+
+/*  The same for a complex starting block; the energies E stay real. The products are those
+ *  of CompactMatrixBlockBandDiagonalizeComplex: b0 = vec . v^dag, and a and b conjugated
+ *  after the gemm, as there.
+ */
+static uint32_t DiagonalMatrixBlockLanczosComplex(double const *E, CompactMatrixType *vec, BlockTriDiagonalMatrixType *const B, double const SingularValue, uint32_t const NTri, bool const ReturnT)
+{
+  uint32_t i, j, k, n, nm1, pass, NSingular, R, Rcap;
+  size_t x;
+  uint32_t const D = vec->Nj;
+  char const *charN="N";
+  char const *charC="C";
+  Complex16 one={1,0};
+  Complex16 minusone={-1,0};
+  Complex16 zero={0,0};
+  Complex16 *a, *b, *Q, *W, *Vi;
+  uint32_t *Start;     /* block j of the chain is rows Start[j] to Start[j+1]-1 of Q */
+  CompactMatrixType v; /* the newest block, a row per vector */
+  B->BlockSize=vec->Ni;
+  B->N=Min(D,NTri);
+  B->QComplex=1;
+  if(InitBlockTridiagonalMatrix(B)) return 1;
+  for(i=0;i<B->BlockSize;i++)
+  {
+    B->b[i+i*B->BlockSize].Re=0;
+  }
+  B->mu=0;
+  strncpy(B->Name, "Matrix", MAXStrLength);
+  a=B->a;
+  b=B->b;
+  Rcap=Max(1,Min(D,64*B->BlockSize));
+  Start=(uint32_t*)malloc((B->N+3)*sizeof(uint32_t));
+  Q=(Complex16*)malloc((size_t)Rcap*D*sizeof(Complex16));
+  W=(Complex16*)malloc((size_t)Rcap*Max(1,B->BlockSize)*sizeof(Complex16));
+  if((Start==NULL)||(Q==NULL)||(W==NULL))
+  {
+    printf("malloc failed in DiagonalMatrixBlockLanczosComplex\n");
+    fflush(stdout);
+    free(Start); free(Q); free(W);
+    return 1;
+  }
+  // the first block: the starting block orthonormalised, b0 = vec . v^dag
+  CompactMatrixCopy(*vec, &v);
+  CompactMatrixSVDOrthogonalizeRow(&v, SingularValue, true);
+  NSingular=vec->Ni-v.Ni;
+  if(NSingular!=0)
+  {
+    VerbosityPrintf(0x0001,"Reduce dimension from %u to %u in block %u\n",vec->Ni,v.Ni,0);
+    for(k=1;k<=B->N;k++) B->BlockSizeList[k]=v.Ni;
+  }
+  CompactMatrixGramSchmidtOrthogonalizeRow(&v, SingularValue, false);
+  zgemm(charC,charN,&v.Ni,&vec->Ni,&D,&one,v.V,&D,vec->V,&D,&zero,b,&B->BlockSize);
+  memcpy(Q, v.V, (size_t)v.Ni*D*sizeof(Complex16));
+  Start[1]=0;
+  Start[2]=v.Ni;
+  R=v.Ni;
+  FreeCompactMatrix(&v);
+  for(i=1;i<=NTri;i++)
+  {
+    n=Start[i+1]-Start[i];
+    if(n==0)
+    {
+      B->N=i;
+      break;
+    }
+    Vi=&Q[(size_t)Start[i]*D];
+    // v = v[i] . A
+    v.Ni=n;
+    v.Nj=D;
+    v.QComplex=1;
+    if(InitCompactMatrix(&v))
+    {
+      printf("InitCompactMatrix failed in DiagonalMatrixBlockLanczosComplex\n");
+      fflush(stdout);
+      free(Start); free(Q); free(W);
+      return 1;
+    }
+    for(k=0;k<n;k++)
+    {
+      for(x=0;x<D;x++)
+      {
+        v.V[(size_t)k*D+x].Re=Vi[(size_t)k*D+x].Re*E[x];
+        v.V[(size_t)k*D+x].Im=Vi[(size_t)k*D+x].Im*E[x];
+      }
+    }
+    a+=B->BlockSize*B->BlockSize;
+    zgemm(charC,charN,&v.Ni,&n,&D,&one,v.V,&D,Vi,&D,&zero,a,&B->BlockSize); // a^* = v[i] . v^dag
+    for(j=0;j<B->BlockSize*B->BlockSize;j++) a[j].Im=-a[j].Im;
+    if(i!=1)
+    {
+      b+=B->BlockSize*B->BlockSize;
+      nm1=Start[i]-Start[i-1];
+      zgemm(charC,charN,&v.Ni,&nm1,&D,&one,v.V,&D,&Q[(size_t)Start[i-1]*D],&D,&zero,b,&B->BlockSize); // b^* = v[i-1] . v^dag
+      for(j=0;j<B->BlockSize*B->BlockSize;j++) b[j].Im=-b[j].Im;
+    }
+    if(i==NTri)
+    {
+      FreeCompactMatrix(&v);
+      break;
+    }
+    NSingular=1;
+    while(NSingular!=0)
+    {
+      // orthogonalise v to all R rows of Q, twice: W = Q^* . v^T (R x n) and v <= v - W^T . Q
+      for(pass=0;pass<2;pass++)
+      {
+        zgemm(charC,charN,&R,&v.Ni,&D,&one,Q,&D,v.V,&D,&zero,W,&R);
+        zgemm(charN,charN,&D,&v.Ni,&R,&minusone,Q,&D,W,&R,&one,v.V,&D);
+      }
+      NSingular=v.Ni;
+      CompactMatrixSVDOrthogonalizeRow(&v, SingularValue, true);
+      NSingular-=v.Ni;
+      if(NSingular!=0)
+      {
+        VerbosityPrintf(0x0001,"Reduce dimension from %u to %u in block %u\n",n,v.Ni,i);
+        for(k=i+1;k<=B->N;k++) B->BlockSizeList[k]=v.Ni;
+        if(v.Ni==0) break;
+      }
+    }
+    if(v.Ni==0)
+    {
+      B->N=i;
+      FreeCompactMatrix(&v);
+      break;
+    }
+    CompactMatrixGramSchmidtOrthogonalizeRow(&v, SingularValue, false);
+    // append v to Q
+    if(R+v.Ni>Rcap)
+    {
+      Rcap=Max(2*Rcap,R+v.Ni);
+      Q=(Complex16*)realloc(Q,(size_t)Rcap*D*sizeof(Complex16));
+      W=(Complex16*)realloc(W,(size_t)Rcap*B->BlockSize*sizeof(Complex16));
+      if((Q==NULL)||(W==NULL))
+      {
+        printf("realloc failed in DiagonalMatrixBlockLanczosComplex\n");
+        fflush(stdout);
+        return 1;
+      }
+    }
+    memcpy(&Q[(size_t)R*D], v.V, (size_t)v.Ni*D*sizeof(Complex16));
+    R+=v.Ni;
+    Start[i+2]=R;
+    FreeCompactMatrix(&v);
+  }
+  if(ReturnT==true)
+  {
+    ResizeCompactMatrix(vec, R, D);
+    memcpy(vec->V, Q, (size_t)R*D*sizeof(Complex16));
+  }
+  free(Start);
+  free(Q);
+  free(W);
+  return 0;
+}
+
 /*  NTriMax is a ceiling on the number of blocks of ABlock. NBlock is not that ceiling and
  *  never has been: it is handed in by every caller but was dropped here, psi->Nj going to
- *  CompactMatrixBlockBandDiagonalize in its place, and the callers pass a number (the
- *  count of poles) that is smaller than the chain a deflating block Lanczos can reach, so
- *  starting to honour it would shorten chains that other parts of the code rely on. It is
- *  left alone and NTriMax carries the ceiling instead.
+ *  the block Lanczos in its place, and the callers pass a number (the count of poles) that
+ *  is smaller than the chain a deflating block Lanczos can reach, so starting to honour it
+ *  would shorten chains that other parts of the code rely on. It is left alone and NTriMax
+ *  carries the ceiling instead.
+ *
+ *  The block Lanczos is DiagonalMatrixBlockLanczosReal or ...Complex, after the type of
+ *  psi. Until 2026-12 this function built A as a dense matrix and called
+ *  CompactMatrixBlockBandDiagonalize; that version is DiagonalMatrixBlockTridiagonalizeOld.
  */
 uint32_t DiagonalMatrixBlockTridiagonalize(double const *A, CompactMatrixType *psi, CompactMatrixType *const T, BlockTriDiagonalMatrixType *const ABlock, double NBlock, double SingularValue, uint32_t const NTriMax)
+{
+  uint32_t NTri;
+  CompactMatrixCopy(*psi, T);
+  /*  The block Lanczos cannot be asked for zero blocks, it writes b0 before its loop, so
+   *  one block is the floor; a caller that wants none cuts that block away afterwards. */
+  NTri = psi->Nj;
+  if(NTriMax<NTri) NTri=NTriMax;
+  if(NTri<1) NTri=1;
+  if(T->QComplex) return DiagonalMatrixBlockLanczosComplex(A, T, ABlock, SingularValue, NTri, true);
+  return DiagonalMatrixBlockLanczosReal(A, T, ABlock, SingularValue, NTri, true);
+}
+
+/*  Replaced by DiagonalMatrixBlockTridiagonalize, which does the same block Lanczos 12
+ *  times faster on G0 of Ti 3d in SrTiO3 (413 s against 33 s, see
+ *  DiagonalMatrixBlockLanczosReal). Kept for comparison.
+ */
+uint32_t DiagonalMatrixBlockTridiagonalizeOld(double const *A, CompactMatrixType *psi, CompactMatrixType *const T, BlockTriDiagonalMatrixType *const ABlock, double NBlock, double SingularValue, uint32_t const NTriMax)
 {
   int i;
   uint32_t NTri;

@@ -130,11 +130,21 @@ Read "agrees to 1e-13" in commit messages and test comments as "agrees to 1e-13
 on a uniform grid at `Gamma` of 0.3 and 0.02".
 
 Note also that the two families do not use the same algorithm.
-`DiagonalMatrixBlockTridiagonalize` passes `ReOrthogonalize = true`, so every
+`DiagonalMatrixBlockTridiagonalize` runs a block Lanczos with full
+re-orthogonalization (`DiagonalMatrixBlockLanczosReal` and `…Complex`, classical
+Gram–Schmidt twice against all earlier blocks), so every
 `Block…` conversion that goes through a block Lanczos is the
 full-re-orthogonalization row of the table above, while the non-block `a → d` is
 RKPW. Block and non-block conversions of the same input therefore should *not*
-agree to the last digit, and the block one should be the more accurate. Do not
+agree to the last digit, and the block one should be the more accurate.
+
+Since 2026-12-03 the block conversions from a list of poles to Tri, And, Nat and
+DoubleTri also take `{{"Method","RKPW"}}`, a block RKPW
+(`BlockListOfPolesToBlockTridiagonalMatrixRKPW`), with `"Lanczos"` the default. On
+G0 of Ti 3d in SrTiO3 to `Nat` (1503 poles, block 5): Lanczos 1.4e-14 and 8.0e-14
+at `Gamma` 0.3 and 0.02 in 33 s, RKPW 1.7e-13 and 7.5e-13 in 4 s, the same chain
+lengths, and, since RKPW takes the gauge of the Lanczos, the same coefficients to 3e-13
+all along both chains. That is a factor of ten, a little more than the five to seven of the
+scalar table above, measured on the same grid probe and nothing finer. Do not
 read a 1e-14 disagreement between them as a defect in either. Do not read it as a
-statement about small `Gamma`, about `w` near `mu`, or about the coefficients of a
-long chain, none of which have been tested.
+statement about small `Gamma` or about `w` near `mu`, neither of which has been tested.

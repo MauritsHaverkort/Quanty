@@ -506,6 +506,11 @@ block Lanczos does not deflate where the Krylov space closes. `G(w)` is right to
 rounding, but the chain is longer than needed and the residues of single poles within a
 ghost cluster are not determined.
 
+`{{"Method","RKPW"}}` (`BlockListOfPolesToBlockTridiagonalMatrixRKPW`, since 2026-12-03)
+does not have the problem: its chain has the summed rank of the weights, four blocks for
+the twelve poles above (`TestScripts/Responsefunction/ChangeTypeRKPW.Quanty`). The
+Lanczos, still the default, is unchanged.
+
 ### Accuracy of the response function conversions — its own file
 
 **Status:** open, and a programme rather than a defect. See
@@ -561,7 +566,10 @@ chain with `b[0] = v[0] v[1]^+`. Hand it `C^*` and the chain it returns is the
   from the same list of poles, and for complex `B_i` they do not.
 
 Both are in
-`Core/BasicMathBlock/BasicMath_BlockTypeConversion.cpp`.
+`Core/BasicMathBlock/BasicMath_BlockTypeConversion.cpp`. Both reach the Lanczos
+through `DiagonalMatrixBlockTridiagonalize`, whose `DiagonalMatrixBlockLanczos…`
+keeps the convention of `CompactMatrixBlockBandDiagonalize` (`v -> v A^T`,
+`b[0] = v[0] v[1]^+`), so what is said here holds for it unchanged.
 
 The evidence that the first one is the right convention rather than the second:
 `BlockTriDiagonalMatrixDownfoldChainOld` in
@@ -627,6 +635,26 @@ block is right, is the open question.
 
 **Meanwhile:** block spectra cost as much with a large `Gamma` as with a small
 one; to make them cheaper, loosen `epsilon` (a larger value) or take fewer steps.
+
+### `CompactMatrixBlockBandDiagonalize` orthogonalises four times, in small calls
+
+**Status:** open, found 2026-12-03; the poles-to-chain route no longer uses it.
+
+With `ReOrthogonalize = true` and `NOrtho` at least the number of steps, its
+`NOrtho` loop and its `ReOrthogonalize` loop both run over every earlier block,
+twice each: four passes of modified Gram–Schmidt where two suffice, and each pass
+is two small `gemm` calls per earlier block. For a chain of 838 blocks of 5 on
+5010 poles that was 2.8 million calls and 7 minutes, almost all of it in the
+orthogonalisation (Accelerate is slow on a `5 x 5010` by `5010 x 5` product).
+`DiagonalMatrixBlockTridiagonalize` now has its own block Lanczos
+(`DiagonalMatrixBlockLanczosReal`, `…Complex` in
+`Core/BasicMathBlock/BasicMath_BlockTypeConversion.cpp`) that keeps the Krylov
+blocks in one matrix and does classical Gram–Schmidt twice in two large calls,
+12 times faster on that case and the same to 1e-14 in `G`. The general routine is
+still reached from lua (`Matrix.cpp`, `ssp.cpp`, with the user's `NOrtho` and
+`ReOrthogonalize`) and from `BlockTriDiagonalMatrixDownfoldChainOld`. Giving it
+the same treatment changes its results at rounding level for those callers, so it
+was left for a pass of its own.
 
 
 ### `CalculateGbathfromGandSigma` ignores its `Format` option

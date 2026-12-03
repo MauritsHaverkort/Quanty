@@ -124,6 +124,23 @@ states by up to 3.5e-4 in energy. Three signs said the tighter answer was right:
 
 ## 6. Debugging a failure that happens only in the CI
 
+**Try threads first.** The CI builds with `-qopenmp` and runs with
+`OMP_NUM_THREADS=8`; the build command of `AGENTS.md` has no OpenMP, so on a Mac
+every parallel region runs on one thread and a data race cannot show. Build with
+OpenMP (libomp from Homebrew) and run the test with 8 threads:
+
+    g++ LuaInterface/main.cpp -D LUA_USE_MACOSX -DBLASunderscore -O2 -Xclang -fopenmp \
+        -I/usr/local/opt/libomp/include -o <outside the repo>/QuantyOMP \
+        -framework Accelerate -lreadline /usr/local/opt/libomp/lib/libomp.a
+    OMP_NUM_THREADS=8 <outside the repo>/QuantyOMP TestScripts/<area>/<test>.Quanty
+
+The header then says "number of available processors" larger than 0. A result that
+is right with one thread and wrong with eight is a race; the one found this way,
+on 2026-12-03, was `CompactMatrixAddMultiply` conjugating a `const` input in
+place while the other threads of `ToSpectra` read it.
+
+If it is not threads:
+
 Reproduce on a Linux machine with `icpx` (in the group: `lin76n`), building with
 the command of `build-job` plus `-g`. There `gdb` may not attach to a running
 process (`ptrace: Operation not permitted`), but core dumps go to

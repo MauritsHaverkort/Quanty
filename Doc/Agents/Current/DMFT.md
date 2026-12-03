@@ -105,6 +105,14 @@ Without it the hybridisation came out wrong by 0.33 instead of 4e-5.
 `Format` option is parsed but no conversion is done (a TODO in the routine): the
 result has whatever type the method produced.
 
+`"Eigensystem"` diagonalises the chains of `G` and `Sigma` coupled by `i B0`, a matrix
+that is not Hermitian. At every pole of `Sigma` it has a defective eigenvalue of zero
+weight, which rounding splits into a pair about `sqrt(DBL_EPSILON)` times the band width
+apart, with complex weights that cancel only as a pair. For a block `G` such pairs are
+merged before `MakeBlockListOfPolesPhysical` (since 2026-12-03); before, a pair left
+apart could leave a pole of imaginary weight (-9e-14 I in the CI). The scalar branch
+keeps only the real part of each weight and merges with `Epsilon` alone.
+
 It is the route that fails. With a Mott pole in `Sigma`, `zeta = w - Sigma(w)` sweeps
 through infinity and `G^-1 + Sigma` is a difference of two huge numbers. Against the
 exact law `Delta -> <(eps - <eps>)^2> / zeta`, the subtraction is lost at
@@ -177,6 +185,20 @@ cutting `Aug` or `Delta` to an `NTriMax` chain first keeps that off the bill.
 chain. A pole counts as occupied by a Fermi function at `EffectivekBT`, whose default
 for `Nat` and `DoubleTri` is `sqrt(DBL_MIN)`, a step. `NTriMax`, `NTriMaxVal` and
 `NTriMaxCon` cap the chains (header of `LuaChangeTypeResponseFunction`).
+
+From a block list of poles the chains are made by a block Lanczos with full
+re-orthogonalisation (`{"Method","Lanczos"}`, the default,
+`DiagonalMatrixBlockTridiagonalize`) or by a block RKPW (`{"Method","RKPW"}`,
+`BlockListOfPolesToBlockTridiagonalMatrixRKPW`). For G0 of Ti 3d in SrTiO3 (1503
+poles on a 20 meV grid, block 5, chains of 243 and 838 blocks) the Lanczos takes 33 s
+and gives `G` to 1e-14, RKPW 4 s and 1e-13; before 2026-12-03 the Lanczos took 7 min.
+RKPW makes the chain as long as the summed rank of the weights, so poles of low rank
+give no ghost blocks. It puts its chain in the gauge of the Lanczos (`RKPWHermitianGauge`,
+since 2026-12-03): Hermitian, positive couplings, so state m of a block belongs to state m
+of the block before. Without deflation the two chains are then the same; for the SrTiO3 G0
+every coefficient agrees to 3e-13 and both are diagonal in the five d orbitals. Where a
+block shrinks, the states that continue are chosen by leverage, as in the Lanczos, but the
+square part that is made Hermitian differs, so the chains can differ after it.
 
 `ToOperator` on a `Nat` returns three things:
 
