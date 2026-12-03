@@ -16,7 +16,8 @@ print("--------------------------------------------------------")
 --
 -- The poles are made from sin of integers, not from math.random, so that they are the same on
 -- every system. The cases are real with full rank, complex with rank one, and complex with mixed
--- ranks and two poles at the same energy (which RKPW adds up first).
+-- ranks, two poles at the same energy (which RKPW adds up first) and an offset a0 that is not
+-- zero (which ToSpectra of a block Nat left out before 2026-12-03).
 
 local function Abs(x)
 	if type(x) == "number" then return math.abs(x) end
@@ -59,12 +60,16 @@ local function Weight(n, rank, seed, complex)
 	return M
 end
 
--- poles of block size n with energies E[k] and weights of rank Rank[k]
-local function Poles(n, E, Rank, complex, name)
-	local Z = {}
-	for i = 1, n do
-		Z[i] = {}
-		for j = 1, n do Z[i][j] = 0 end
+-- poles of block size n with energies E[k] and weights of rank Rank[k], and the offset a0
+-- (zero if not given)
+local function Poles(n, E, Rank, complex, name, a0)
+	local Z = a0
+	if Z == nil then
+		Z = {}
+		for i = 1, n do
+			Z[i] = {}
+			for j = 1, n do Z[i][j] = 0 end
+		end
 	end
 	local Et, Wt = {Z}, {}
 	for k = 1, #E do
@@ -93,7 +98,9 @@ do
 	local E, Rank = {}, {}
 	for k = 1, 30 do E[k] = 2.5 * R(3 * k + 1); Rank[k] = 1 + (k % 3) end
 	E[30] = E[29]
-	Cases[#Cases + 1] = {G = Poles(3, E, Rank, true, "complex, mixed rank"), n = 3, Rank = Rank, Emin = -3.5, Emax = 3.5}
+	-- a Hermitian offset a0: ToSpectra of a block Nat used to leave it out
+	local a0 = {{0.3, 0.1 + 0.2 * I, -0.1}, {0.1 - 0.2 * I, -0.2, 0.05 * I}, {-0.1, -0.05 * I, 0.4}}
+	Cases[#Cases + 1] = {G = Poles(3, E, Rank, true, "complex, mixed rank", a0), n = 3, Rank = Rank, Emin = -3.5, Emax = 3.5}
 end
 
 for _, case in ipairs(Cases) do

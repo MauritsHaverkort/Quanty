@@ -4290,12 +4290,22 @@ uint32_t BlockNaturalImpurityOrbitalMatrixToSpectraWithBroadening(double GroundS
     SpectrumAllocate(G[0], &(G[i]));
   }
 
+  /*  G = a0 + Gval + Gcon; the a0 used to be left out here, though not in
+   *  BlockNaturalImpurityOrbitalMatrixToSpectra below  */
   for(i=0;i<A->BlockSize*A->BlockSize;i++)
   {
     for(j=0;j<=N;j++)
     {
-      G[i].Re[j] = Gval[i].Re[j] + Gcon[i].Re[j];
-      G[i].Im[j] = Gval[i].Im[j] + Gcon[i].Im[j];
+      if(A->a0.QComplex==0)
+      {
+        G[i].Re[j] = Gval[i].Re[j] + Gcon[i].Re[j] + A->a0.VRe[i];
+        G[i].Im[j] = Gval[i].Im[j] + Gcon[i].Im[j];
+      }
+      else
+      {
+        G[i].Re[j] = Gval[i].Re[j] + Gcon[i].Re[j] + A->a0.V[i].Re;
+        G[i].Im[j] = Gval[i].Im[j] + Gcon[i].Im[j] + A->a0.V[i].Im;
+      }
     }
   }
 
