@@ -4775,6 +4775,73 @@ static int LuaResponseFunctionRotate(lua_State * L)
   return 1;
 }
 
+/*  ResponseFunction.Trace(G) or ResponseFunction.Trace(G, M): the scalar response function
+ *  Tr(M G) = sum_ij M(i,j) G(j,i) of a block response function G, as a list of poles. M is a
+ *  Hermitian p x p matrix with p the block size of G; without M it is the identity.
+ */
+static int LuaResponseFunctionTrace(lua_State * L)
+{
+  ResponsefunctionType *G, Gt;
+  CompactMatrixType *M = NULL;
+  uint32_t len = (uint32_t)lua_gettop(L);
+  if((len!=1)&&(len!=2)) return luaL_error(L, "ResponseFunction.Trace called with %d arguments, a response function expected and possibly a matrix", len);
+  G = luaL_checkResponsefunction(L,1);
+  if(G->Block==false)
+  {
+    FreeResponsefunction(G);
+    return luaL_error(L, "Error in ResponseFunction.Trace(). The response function is scalar valued; Trace takes a matrix valued (block) response function\n");
+  }
+  uint32_t p = ResponseFunctionGetBlockSize(G);
+  if(len==2)
+  {
+    M = luaL_checkCompactMatrix(L, 2);
+    if((M->Ni!=p)||(M->Nj!=p))
+    {
+      uint32_t Ni = M->Ni, Nj = M->Nj;
+      FreeResponsefunction(G);
+      FreeCompactMatrix(M);
+      return luaL_error(L, "Error in ResponseFunction.Trace(). The matrix is %d x %d, it should be %d x %d, the block size of the response function\n", Ni, Nj, p, p);
+    }
+    /*  M Hermitian: then Tr(M G) is real for every pole. For M not Hermitian the real part
+     *  taken below would silently replace M by its Hermitian part. */
+    double Mmax = 0, dev = 0;
+    for(uint32_t i=0; i<p; i++)
+    {
+      for(uint32_t j=0; j<p; j++)
+      {
+        if(M->QComplex==0)
+        {
+          Mmax = Max(Mmax, fabs(M->VRe[i*p+j]));
+          dev  = Max(dev, fabs(M->VRe[i*p+j]-M->VRe[j*p+i]));
+        }
+        else
+        {
+          Mmax = Max(Mmax, sqrt(Sqr(M->V[i*p+j].Re)+Sqr(M->V[i*p+j].Im)));
+          dev  = Max(dev, fabs(M->V[i*p+j].Re-M->V[j*p+i].Re));
+          dev  = Max(dev, fabs(M->V[i*p+j].Im+M->V[j*p+i].Im));
+        }
+      }
+    }
+    if(dev > 1E-10*Mmax)
+    {
+      FreeResponsefunction(G);
+      FreeCompactMatrix(M);
+      return luaL_error(L, "Error in ResponseFunction.Trace(). The matrix is not Hermitian (largest difference between M(i,j) and M(j,i)^* is %f)\n", dev);
+    }
+  }
+  if(BlockResponseFunctionTrace(G, M, &Gt)!=0)
+  {
+    FreeResponsefunction(G);
+    if(M!=NULL) FreeCompactMatrix(M);
+    return luaL_error(L, "Error in ResponseFunction.Trace()\n");
+  }
+  LuaPush_ResponseFunction(L, &Gt);
+  FreeResponsefunction(G);
+  FreeResponsefunction(&Gt);
+  if(M!=NULL) FreeCompactMatrix(M);
+  return 1;
+}
+
 /*  compare two response functions
  *  two response functions are considered equal when evaluating them returns the same answer for all values of omega and gamma
  */
@@ -5460,6 +5527,7 @@ static const struct luaL_Reg ResponseFunction_func[] = {
   {"ReducePoles", LuaReducePolesResponseFunction},
   {"RemovePolesInInterval",LuaRemovePolesInIntervalResponseFunction},
   {"Rotate", LuaResponseFunctionRotate},
+  {"Trace", LuaResponseFunctionTrace},
   {"MergePolesInInterval", LuaMergePolesInIntervalResponseFunction},
   {"PlaceOnMesh", LuaPlaceOnMeshResponseFunction},
   {"ToTable", LuaResponseFunctionToTable},
