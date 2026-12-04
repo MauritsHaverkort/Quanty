@@ -1,0 +1,82 @@
+{{indexmenu_n>999}}
+====== Trace ======
+;;#
+<color #ed1c24>New in 0.9.1</color>
+;;#
+
+###
+The function //ResponseFunction.Trace(G)// returns the trace of a matrix valued response function, $\mathrm{Tr}\, G(\omega) = \sum_i G_{ii}(\omega)$, as a scalar response function. With a matrix $M$ as second argument, //ResponseFunction.Trace(G, M)// returns
+$$
+G_M(\omega) = \mathrm{Tr}\left( M \, G(\omega) \right) = \sum_{ij} M_{ij} \, G_{ji}(\omega).
+$$
+This gives, for example, the density of states summed over a shell, $-\frac{1}{\pi} \mathrm{Im}\, \mathrm{Tr}\, G(\omega + i \Gamma)$, or that of one orbital or of a set of orbitals that are not among the basis orbitals of $G$, with $M$ the projector on those orbitals.
+###
+
+###
+The result is always a list of poles. A list of poles $G(\omega) = A_0 + \sum_k \frac{W_k}{\omega - \epsilon_k}$ keeps its poles $\epsilon_k$, each with the weight $\mathrm{Tr}(M W_k)$, and $A_0$ becomes $\mathrm{Tr}(M A_0)$; this is exact and fast. A response function of another type (//Tri//, //And//, //Nat// or //DoubleTri//) is first transformed into a list of poles, as by [[documentation:language_reference:objects:responsefunction:functions:changetype|ResponseFunction.ChangeType]], which diagonalizes the chain and takes longer.
+###
+
+###
+Since the trace is cyclic, $\mathrm{Tr}(M_l \, G \, M_r) = \mathrm{Tr}(M_r M_l \, G)$, so one matrix $M = M_r M_l$ covers both sides, also when $M_l$ and $M_r$ are not square. $M$ has to be Hermitian, so that every weight is real. For a Green's function, a positive semidefinite $M$ (a projector, or a sum of projectors with positive prefactors) gives a physical response function with positive weights.
+###
+
+===== Input =====
+
+  * //G//: a matrix valued response function of block size $n$, of any type
+  * //M//: (optional) a Hermitian $n \times n$ //Matrix// or table of tables (//default: the identity//)
+
+===== Output =====
+
+  * //Gt//: a scalar response function of type //ListOfPoles//
+
+===== Example =====
+
+###
+Two orbitals with poles at $-1$ and $1$: the bonding orbital $(1,1)/\sqrt{2}$ at $-1$ and the antibonding orbital $(1,-1)/\sqrt{2}$ at $1$. The trace gives the two poles with weight 1, the projector on orbital 1 gives $G_{11}$, and the projector on the bonding orbital gives only the pole at $-1$.
+###
+
+==== Input ====
+<code Quanty Example.Quanty>
+-- two orbitals with poles at -1 and 1: the bonding orbital (1,1)/sqrt(2) at -1 and the
+-- antibonding orbital (1,-1)/sqrt(2) at 1
+G = ResponseFunction.New({ {{{0,0},{0,0}}, -1, 1},
+                           {{{0.5,0.5},{0.5,0.5}}, {{0.5,-0.5},{-0.5,0.5}}},
+                           mu = 0, type = "ListOfPoles"})
+
+-- the sum of both diagonal elements, a scalar list of poles
+Gt = ResponseFunction.Trace(G)
+-- orbital 1 alone, G(1,1)
+G11 = ResponseFunction.Trace(G, {{1,0},{0,0}})
+-- the bonding orbital alone
+Gb = ResponseFunction.Trace(G, {{0.5,0.5},{0.5,0.5}})
+
+print("  pole      Tr G     G(1,1)   bonding")
+T, T11, Tb = ResponseFunction.ToTable(Gt), ResponseFunction.ToTable(G11), ResponseFunction.ToTable(Gb)
+for k = 2, #T[1] do
+  print(string.format("  %4g  %8.4f  %8.4f  %8.4f", T[1][k], T[2][k-1], T11[2][k-1], Tb[2][k-1]))
+end
+
+-- a chain is converted to a list of poles first; the result is the same
+GNat = ResponseFunction.ChangeType(G, "Nat")
+print(string.format("Tr G(0.5 + 0.1 I) of the poles %.12f, of the Nat %.12f",
+                    -Complex.Im(Gt(0.5, 0.1)), -Complex.Im(ResponseFunction.Trace(GNat)(0.5, 0.1))))
+</code>
+
+==== Output ====
+<code>
+  pole      Tr G     G(1,1)   bonding
+    -1    1.0000    0.5000    1.0000
+     1    1.0000    0.5000    0.0000
+Reduce dimension from 2 to 1 in block 0
+Reduce dimension from 1 to 0 in block 1
+Reduce dimension from 2 to 1 in block 0
+Reduce dimension from 1 to 0 in block 1
+Tr G(0.5 + 0.1 I) of the poles 0.220217360249, of the Nat 0.220217360249
+</code>
+
+###
+The lines "Reduce dimension" are printed by the transformation to //Nat// and back: $G$ has two poles, so its chains end after one site.
+###
+
+===== Table of contents =====
+{{indexmenu>../#2|tsort}}

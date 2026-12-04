@@ -64,6 +64,22 @@ What was checked:
 - The sentence that both methods give the chain in the same form follows `RKPWHermitianGauge`
   (later on 2026-12-03); the output of the example did not change with it.
 
+Added 2026-12-04, `ResponseFunction.Trace` (branch `ResponseFunctionTrace`). One new page, no
+images. Paste it only once that branch is in `develop`.
+
+| file | page |
+|---|---|
+| `documentation.language_reference.objects.responsefunction.functions.trace.txt` | `Trace`: Tr(M G) as a list of poles, M optional; the cyclic property for M_l G M_r; an example with two orbitals, the trace, G(1,1) and the bonding orbital, and the trace of the same G as a `Nat` |
+
+What was checked:
+
+- The page has no live page to start from, nor has `rotate`; the layout is that of the
+  `ChangeType` page (`indexmenu_n>999`, the table of contents with `indexmenu`). Not checked:
+  whether `functions:start` of the response function lists its pages with `indexmenu` or by
+  hand; the site refused the second fetch on 2026-12-04.
+- The example was run with the build of the branch (exit 0) and its output pasted as it is,
+  with the four "Reduce dimension" lines of the transformation to `Nat` and back.
+
 ## Version tags
 
 The current tags are `New in 0.9.1` and `Modified in 0.9.1`, for everything that is

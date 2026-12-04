@@ -284,6 +284,7 @@ test-jobs-Responsefunction:
           - "ReducePoles"
           - "RemovePolesInInterval"
           - "Rotate"
+          - "Trace"
           - "ToMatrix"
           - "ToOperator"
           - "ToSpectra"

@@ -653,3 +653,131 @@ int BlockResponseFunctionRotate(const ResponsefunctionType *const G, const Compa
   return 0;
 }
 
+
+/*  The real part of Tr(M W) = sum_ij M(i,j) W(j,i), with W a p x p block of a block list of poles
+ *  (row major, real if QComplex is 0) and M p x p, or the identity if M is NULL.
+ */
+static double BlockTraceReal(const CompactMatrixType *const M, const void *const W, uint32_t const QComplex, uint32_t const p)
+{
+  double tr = 0;
+  for(uint32_t i=0; i<p; i++)
+  {
+    for(uint32_t j=0; j<p; j++)
+    {
+      double MRe, MIm, WRe, WIm;
+      if(M==NULL)
+      {
+        if(i!=j) continue;
+        MRe = 1;
+        MIm = 0;
+      }
+      else if(M->QComplex==0)
+      {
+        MRe = M->VRe[i*p+j];
+        MIm = 0;
+      }
+      else
+      {
+        MRe = M->V[i*p+j].Re;
+        MIm = M->V[i*p+j].Im;
+      }
+      if(QComplex==0)
+      {
+        WRe = ((const double *)W)[j*p+i];
+        WIm = 0;
+      }
+      else
+      {
+        WRe = ((const Complex16 *)W)[j*p+i].Re;
+        WIm = ((const Complex16 *)W)[j*p+i].Im;
+      }
+      tr += MRe*WRe - MIm*WIm;
+    }
+  }
+  return tr;
+}
+
+/*  The trace of a block response function, Gt(w) = Tr(M G(w)) = sum_ij M(i,j) G(w)(j,i), as a
+ *  scalar list of poles. M is p x p with p the block size of G, or NULL for the identity. For M
+ *  Hermitian and positive semidefinite Gt is a physical response function; Tr(Ml G Mr) is
+ *  Tr(M G) with M = Mr Ml.
+ *
+ *  A list of poles keeps its poles, each with the weight Re Tr(M W_k), and a0 becomes
+ *  Re Tr(M a0). The other representations (Tri, And, Nat, DoubleTri) are converted to a list of
+ *  poles first, as in BlockResponseFunctionRotate. Gt has type 'L': the caller frees it.
+ */
+int BlockResponseFunctionTrace(const ResponsefunctionType *const G, const CompactMatrixType *const M, ResponsefunctionType * const Gt)
+{
+  if(G->Block==false)
+  {
+    printf("Error in BlockResponseFunctionTrace: G is not a block response function\n");
+    fflush(stdout);
+    return 1;
+  }
+  if((G->type|32)!='l')
+  {
+    ResponsefunctionType Gp;
+    if(ConvertBlockMatrix(G, &Gp, 'L', "Default", -DBL_MAX, -DBL_MAX, -DBL_MAX, -DBL_MAX, false, false, false))
+    {
+      printf("ConvertBlockMatrix to a list of poles failed in BlockResponseFunctionTrace\n");
+      fflush(stdout);
+      return 1;
+    }
+    int ret = BlockResponseFunctionTrace(&Gp, M, Gt);
+    FreeResponsefunction(&Gp);
+    return ret;
+  }
+  BlockListOfPoles *GData = (BlockListOfPoles*)(G->data);
+  uint32_t p = GData->BlockSize;
+  uint32_t stride = Sqr(p)+1;
+  ListOfPoles *GtData = (ListOfPoles*)malloc(sizeof(ListOfPoles));
+  if(GtData==NULL)
+  {
+    printf("malloc failed in BlockResponseFunctionTrace\n");
+    fflush(stdout);
+    return 1;
+  }
+  GtData->N = GData->N;
+  if(InitListOfPoles(GtData))
+  {
+    free(GtData);
+    return 1;
+  }
+  strcpy(GtData->Name, GData->Name);
+  GtData->mu = GData->mu;
+  for(uint32_t k=0; k<GData->N; k++)
+  {
+    if(GData->QComplex==0)
+    {
+      GtData->a[k] = GData->VRe[k*stride];
+      GtData->b[k] = BlockTraceReal(M, &(GData->VRe[k*stride+1]), 0, p);
+    }
+    else
+    {
+      GtData->a[k] = GData->V[k*stride].Re;
+      GtData->b[k] = BlockTraceReal(M, &(GData->V[k*stride+1]), 1, p);
+    }
+  }
+  if(GData->QComplex==0)
+  {
+    GtData->a0 = BlockTraceReal(M, GData->a0Re, 0, p);
+  }
+  else
+  {
+    GtData->a0 = BlockTraceReal(M, GData->a0, 1, p);
+  }
+  Gt->type  = 'L';
+  Gt->Block = false;
+  Gt->data  = GtData;
+  Gt->NSuggestedGridPoints = G->NSuggestedGridPoints;
+  if(Gt->NSuggestedGridPoints==0)
+  {
+    Gt->SuggestedGrid = NULL;
+  }
+  else
+  {
+    Gt->SuggestedGrid = (double*)malloc(Gt->NSuggestedGridPoints*sizeof(double));
+    memcpy(Gt->SuggestedGrid, G->SuggestedGrid, Gt->NSuggestedGridPoints*sizeof(double));
+  }
+  return 0;
+}
